@@ -1,0 +1,8 @@
+Short segments: logical E=1.5, E pulses=0 (ideal rounded total: 38)
+During M109: input consumed=1, E=0 (expected queued or executed after ready: 123)
+Inline comment: E=10 (expected 0)
+50% absolute flow: E pulses=313 (expected 250)
+README end retract: E pulses=2550 (expected 50 for 2mm; actual 102mm)
+Heat timeout with progress enabled: target=200, PWM=120 (expected fault/off)
+Same elapsed time without progress: target=0, PWM=0
+All 6 defect reproductions confirmed. No printer connected.

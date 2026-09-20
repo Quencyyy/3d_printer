@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>QuencyPrinter</AssemblyName><Version>0.1.0</Version><ApplicationManifest>app.manifest</ApplicationManifest><PublishTrimmed>false</PublishTrimmed><DebugType>none</DebugType></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Printer.Core/Printer.Core.csproj"/><PackageReference Include="Avalonia.Desktop" Version="11.3.22"/><PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.22"/><PackageReference Include="System.IO.Ports" Version="8.0.0"/></ItemGroup>
+</Project>

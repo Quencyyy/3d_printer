@@ -1,0 +1,53 @@
+PASS strip inline comment before parsing
+PASS parenthesis and case normalization
+PASS Chinese comment ignored
+PASS separate E from exponent-like compact syntax
+PASS reject G1 XNaN
+PASS reject G1 X1 X2
+PASS reject M104
+PASS reject M104 S241
+PASS reject M104 S-1
+PASS reject M221 S50
+PASS reject M190 S60
+PASS reject M106 S255
+PASS reject G0 E1
+PASS reject M92 E0
+PASS reject G4 S2 P3
+PASS reject G1 X1.2.3
+PASS reject G1 X1 (oops
+PASS reject N1 G1 X2*12
+PASS reject G1 X1e99999999
+PASS generated first layer passes preflight
+PASS generated path preview populated
+PASS firmware-incompatible metadata removed
+PASS out of bounds blocked
+PASS unhomed print blocked
+PASS unheated extrusion blocked
+PASS README excessive retract caught
+PASS unverified XYZ origin override blocked
+PASS rehoming required after disable
+PASS M290 never sent
+PASS intermediate G28 ack ignored
+PASS final G28 ack accepted
+PASS M503 header not mistaken for complete
+PASS temperature ack cannot complete movement
+PASS connection handshake and telemetry
+PASS connection begins by turning off heater
+PASS unsolicited temperature does not release pending move
+PASS single in-flight command
+PASS next command follows completed move
+PASS dwell and pause handled in host
+PASS host pause sends no queued commands
+PASS pause then resume completes print
+PASS job completion turns heater off
+PASS stop while waiting for heat is responsive
+PASS M109 never transmitted to faulty legacy firmware
+PASS stop after heating sends heater off
+PASS stop never sends bytes before move acknowledgement
+PASS stop does not execute next move
+PASS stop cools after current move completes
+PASS timeout latches protocol fault
+PASS no automatic retry or new command after desync
+PASS out-of-range sensor reply latches fault
+PASS firmware thermal error interrupts pending command
+ALL 52 CHECKS PASSED
