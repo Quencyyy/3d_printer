@@ -1,1 +1,8 @@
 bin/
+
+# Desktop build output and local tools
+**/bin/
+**/obj/
+.tools/
+releases/
+.DS_Store

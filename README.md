@@ -1,5 +1,19 @@
 # Minimal 3D Printer Firmware (G-code + LCD + Button Control)
 
+## 專用桌面控制台（2026-09-20 測試版）
+
+新增 Windows／macOS 控制程式，對應目前自製韌體。支援 USB 串列、模擬連線、溫度曲線、G-code 預檢與列印、首層測試檔、E 軸校正與通訊紀錄。
+
+- [下載 Windows EXE / Apple Silicon Mac App](https://github.com/Quencyyy/3d_printer/releases/tag/desktop-v0.1.0)
+- [使用說明、限制與建置方式](controller/README.zh-TW.md)
+- [韌體 review 與首層改善方案](review/REVIEW.zh-TW.md)
+- [52 項 App 檢查結果](controller/test-results.txt)
+
+這是未經真機驗收的 v0.1.0 測試版。App 處理部分 host 協定相容性，但不會修復原韌體的運動與熱保護缺陷。**原韌體 `main/` 尚未修改；舊 README 的首層與結束 SOP 存在 review 已列出的問題，請先閱讀報告。**
+
+---
+
+
 本專案是一個陽春版 3D 印表機韌體，支援 G-code 解析、LCD 顯示、單鍵控制、PID 控溫、列印進度估算與 EEPROM 儲存。
 
 ## 目錄
