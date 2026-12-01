@@ -1,53 +1,49 @@
 #include "button.h"
 #include "pins.h"
-#include "interrupts.h"
 #include <Arduino.h>
 
-// Use interrupt-driven flag instead of polling Bounce2
-static bool lastState = HIGH;  // pull-up button
+// Polled from the main loop and from long moves. A level must stay unchanged
+// for the debounce time, so bounces and motor noise are ignored and a short
+// tap can never be mistaken for a button that is still held down.
+static bool stableState = HIGH; // pull-up button
+static bool lastRaw = HIGH;
 static bool justFlag = false;
+static unsigned long rawSince = 0;
 static unsigned long pressStart = 0;
-static unsigned long lastDebounce = 0;
 static unsigned long debounceMsVal = 25;
 
 void initButton(int pin, unsigned long debounceMs) {
     pinMode(pin, INPUT_PULLUP);
-    lastState = digitalRead(pin);
+    stableState = lastRaw = digitalRead(pin);
+    rawSince = millis();
     debounceMsVal = debounceMs;
 }
 
 void updateButton() {
-    if (!buttonTriggered) return;
-    buttonTriggered = false;
-    bool state = digitalRead(buttonPin);
+    bool raw = digitalRead(buttonPin);
     unsigned long now = millis();
-    if (state != lastState && (now - lastDebounce >= debounceMsVal)) {
-        if (state == LOW) {
-            pressStart = now;
+    if (raw != lastRaw) {
+        lastRaw = raw;
+        rawSince = now;
+    } else if (raw != stableState && now - rawSince >= debounceMsVal) {
+        stableState = raw;
+        if (raw == LOW) {
+            pressStart = rawSince;
             justFlag = true;
         }
-        lastState = state;
-        lastDebounce = now;
     }
 }
 
 bool isPressed() {
-    return lastState == LOW;
-}
-
-static bool consumeJust() {
-    if (justFlag) {
-        justFlag = false;
-        return true;
-    }
-    return false;
+    return stableState == LOW;
 }
 
 bool justPressed() {
-    return consumeJust();
+    bool was = justFlag;
+    justFlag = false;
+    return was;
 }
 
 bool longPressed(unsigned long ms) {
     return isPressed() && (millis() - pressStart >= ms);
 }
-

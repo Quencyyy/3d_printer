@@ -15,7 +15,6 @@
 #include "tunes.h"
 #include "state.h"
 #include "motion.h"
-#include "interrupts.h"
 
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 
@@ -458,7 +457,9 @@ void setup() {
     digitalWrite(heaterPin, LOW);
     pinMode(heaterPin, OUTPUT);
 
-    setupInterrupts();
+    pinMode(endstopX, INPUT_PULLUP);
+    pinMode(endstopY, INPUT_PULLUP);
+    pinMode(endstopZ, INPUT_PULLUP);
     initButton(buttonPin);
 
     pinMode(buzzerPin, OUTPUT);

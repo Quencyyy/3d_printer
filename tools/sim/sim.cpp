@@ -30,7 +30,6 @@ extern const unsigned long stableHoldTime = 3000;
 bool useAbsoluteXYZ = true, useRelativeE = false;
 float feedrateMultiplier = 1, flowrateMultiplier = 1;
 float stepsPerMM_X = 25, stepsPerMM_Y = 25, stepsPerMM_Z = 25, stepsPerMM_E = 25;
-volatile bool buttonTriggered = false;
 void checkButton() {}
 void updateLCD() {}
 void simpleBeep(int, int, int) {}

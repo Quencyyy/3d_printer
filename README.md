@@ -30,7 +30,7 @@
 - 馬達移動支援簡易加速/減速
 - 非阻塞 M109 加熱穩定後自動恢復並播放提示音
 - 列印進度未完成時自動維持目標溫度
-- 按鈕與端點採用中斷偵測（使用 `EnableInterrupt` 函式庫）
+- 按鈕與端點採用輪詢偵測
 - 自動忽略 G-code 行號與檢查碼（`N...*nn` 格式）
 
 ---
@@ -121,9 +121,8 @@ G1 X5 E1 F1200   ; E 在 M83 下為相對，最終 E=5
 - Arduino IDE
 - 支援板子：UNO / Nano / Mega 等
 - 使用以下函式庫：
-  - `LiquidCrystal_I2C`
+  - `LiquidCrystal I2C` 1.1.2（Frank de Brabander）
   - `EEPROM`
-  - `EnableInterrupt`
 
 ---
 
@@ -137,7 +136,6 @@ G1 X5 E1 F1200   ; E 在 M83 下為相對，最終 E=5
 | `temp_control.cpp/h` | 溫度感測與 PID 控制          |
 | `pins.cpp/h`         | 腳位設定                      |
 | `button.cpp/h`       | 單鍵輸入處理                  |
-| `interrupts.cpp/h`   | 中斷初始化                    |
 | `state.cpp/h`        | 系統狀態管理                  |
 | `tunes.cpp/h`        | 音樂與蜂鳴器                  |
 
