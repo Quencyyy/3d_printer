@@ -50,6 +50,7 @@ static void moveWithAccel(int stepPin, long steps, long minDelay) {
             lastPoll = now;
             checkButton();
             runTemperatureTask();
+            if (printer.heaterFault) return;
             if (displayMode == 1) updateLCD();
         }
 
@@ -132,7 +133,7 @@ bool homeAxis(int stepPin, int dirPin, int endstopPin, const char* label, unsign
             lastPoll = now;
             checkButton();
             runTemperatureTask();
-            if (printer.paused) {
+            if (printer.paused || printer.heaterFault) {
                 digitalWrite(motorEnablePin, HIGH);
                 printer.motorsEnabled = false;
                 Serial.print(F("ERROR: "));
@@ -190,6 +191,7 @@ static void moveWithAccelSync(long stepsX, long stepsY, long stepsZ, long stepsE
             lastPoll = now;
             checkButton();
             runTemperatureTask();
+            if (printer.heaterFault) return;
             if (displayMode == 1) updateLCD();
         }
 
@@ -225,6 +227,13 @@ void moveAxes(float targetX, float targetY, float targetZ, float targetE, int fe
     long stepsY = calculateSteps('Y', printer.posY, distY, spmY);
     long stepsZ = calculateSteps('Z', printer.posZ, distZ, spmZ);
     long stepsE = calculateSteps('E', printer.posE, distE, spmE);
+#ifndef SIMULATE_EXTRUDER
+    if (stepsE > 0 && printer.currentTemp < MIN_EXTRUDE_TEMP_C) {
+        // posE still advances so the skipped length is not extruded later
+        Serial.println(F("WARN: Cold extrusion prevented"));
+        stepsE = 0;
+    }
+#endif
 
     long maxSteps = max(max(stepsX, stepsY), max(stepsZ, stepsE));
     if (maxSteps == 0) {

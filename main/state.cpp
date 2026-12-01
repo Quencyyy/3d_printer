@@ -1,6 +1,7 @@
 #include "state.h"
 #include <Arduino.h>
 #include "tunes.h"
+#include "config.h"
 
 PrinterState printer;
 
@@ -8,6 +9,8 @@ void resetPrinterState() {
     printer.setTemp = 0.0f;
     printer.currentTemp = 0.0f;
     printer.rawTemp = 0;
+    printer.sensorTemp = 25.0f;
+    printer.heaterFault = false;
     printer.heatDoneBeeped = false;
     printer.waitingForHeat = false;
 
@@ -25,13 +28,11 @@ void resetPrinterState() {
     printer.movingDir = 0;
     printer.lastMoveTime = 0;
 
-    printer.Kp = 0.6f;
-    printer.Ki = 0.05f;
-    printer.Kd = 1.2f;
+    printer.Kp = DEFAULT_KP;
+    printer.Ki = DEFAULT_KI;
+    printer.Kd = DEFAULT_KD;
     printer.pwmValue = 0.0f;
-    printer.lastOutput = 0.0f;
     printer.integral = 0.0f;
-    printer.previousError = 0.0f;
     printer.lastTime = millis();
 
 

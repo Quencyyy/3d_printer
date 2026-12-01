@@ -1,6 +1,7 @@
 #include "tunes.h"
 #include "pins.h"
 #include "state.h"
+#include "temp_control.h"
 #include <LiquidCrystal_I2C.h>
 
 #ifndef NO_TUNES
@@ -49,6 +50,7 @@ void playTune(int tune) {
         } else {
             tone(buzzerPin, notes[i], durs[i]);
         }
+        heaterWatchdogKick();
         delay(durs[i] + 50);
     }
     noTone(buzzerPin);

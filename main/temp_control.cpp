@@ -2,6 +2,7 @@
 #include "pins.h"
 #include <Arduino.h>
 #include <math.h>
+#include <avr/wdt.h>
 #include "state.h"
 #include "tunes.h"
 #include "config.h"
@@ -22,12 +23,15 @@ float readThermistor(int pin) {
     printer.rawTemp = (int)(simTemp * 2);  // dummy value for debugging
     return simTemp;
 #else
-    int raw = analogRead(pin);
+    int sum = 0;
+    for (uint8_t i = 0; i < 4; i++) sum += analogRead(pin);
+    float raw4 = sum / 4.0f; // oversample to reduce noise
+    int raw = sum / 4;
     printer.rawTemp = raw; // keep raw reading for debugging
     if (raw <= 1 || raw >= 1022) {
         return -1000.0f;
     }
-    float voltage = raw * 5.0f / 1023.0f;
+    float voltage = raw4 * 5.0f / 1023.0f;
     if (voltage <= 0.0f) {
         return -1000.0f; // invalid reading
     }
@@ -50,6 +54,8 @@ extern const int buzzerPin;
 
 void readTemperature() {
     float tempC = readThermistor(tempPin);
+    printer.sensorTemp = tempC;
+    if (tempC < MIN_HOTEND_TEMP_C) return; // keep invalid samples out of the filter
     static float filtered = 0.0f;
     static bool filterInit = false;
     if (!filterInit) {
@@ -87,161 +93,203 @@ void readTemperature() {
         Serial.print(", ");
         Serial.print(error);
         Serial.print(", ");
-        Serial.println(printer.lastOutput);  // 建議你增加這個變數儲存 output
+        Serial.println(printer.pwmValue);
 
         lastLog = now;
     }
     #endif
 
-    // sensor error handling removed
+}
+
+// Turn the heater off and refuse to heat again until the board is reset.
+static void latchFault(const __FlashStringHelper* reason) {
+    digitalWrite(heaterPin, LOW); // also detaches PWM from the pin
+    printer.setTemp = 0.0f;
+    printer.heaterOn = false;
+    printer.pwmValue = 0.0f;
+    printer.waitingForHeat = false;
+    if (!printer.heaterFault) {
+        printer.heaterFault = true;
+        Serial.print(F("Error: "));
+        Serial.print(reason);
+        Serial.println(F(" - heater locked, reset board"));
+    }
+}
+
+static void writeHeater(int pwm) {
+#if !(defined(SIMULATE_HEATER) || defined(SIMULATE_GCODE_INPUT))
+    analogWrite(heaterPin, pwm);
+#endif
+    printer.pwmValue = pwm;
+    printer.heaterOn = pwm > 0;
+}
+
+// Thermal protection, runs on every temperature sample while heating.
+// Returns false if a fault was latched.
+static bool checkThermalProtection(unsigned long now) {
+    enum Phase { HEATING, COOLING, REGULATING };
+    static Phase phase = HEATING;
+    static unsigned long phaseTarget = 0; // target in centi-degC, 0 = heater was off
+    static unsigned long timer = 0;
+    static float watchTemp = 0.0f;
+
+    float temp = printer.currentTemp;
+    float target = printer.setTemp;
+    unsigned long targetKey = target > 0.0f ? (unsigned long)(target * 100.0f) + 1UL : 0UL;
+
+    if (targetKey != phaseTarget) {
+        phaseTarget = targetKey;
+        timer = now;
+        watchTemp = temp;
+        phase = (temp > target) ? COOLING : HEATING;
+    }
+    if (targetKey == 0) return true;
+
+    switch (phase) {
+        case HEATING:
+            if (temp >= target - TEMP_REACHED_WINDOW_C) {
+                phase = REGULATING;
+                timer = now;
+            } else if (temp >= watchTemp + HEAT_WATCH_INCREASE_C) {
+                watchTemp = temp; // still climbing, start a new window
+                timer = now;
+            } else if (now - timer >= HEAT_WATCH_PERIOD_MS) {
+                latchFault(F("Heating failed"));
+                return false;
+            }
+            break;
+        case COOLING: // lowered target: being above it is expected
+            if (temp <= target + TEMP_REACHED_WINDOW_C) {
+                phase = REGULATING;
+                timer = now;
+            } else if (temp <= watchTemp - HEAT_WATCH_INCREASE_C) {
+                watchTemp = temp;
+                timer = now;
+            } else if (temp >= watchTemp + RUNAWAY_ABOVE_C) {
+                latchFault(F("Thermal runaway"));
+                return false;
+            }
+            break;
+        case REGULATING:
+            if (temp > target - RUNAWAY_BELOW_C && temp < target + RUNAWAY_ABOVE_C) {
+                timer = now;
+            } else if (now - timer >= RUNAWAY_PERIOD_MS) {
+                latchFault(F("Thermal runaway"));
+                return false;
+            }
+            break;
+    }
+    return true;
+}
+
+static void updatePid(unsigned long now) {
+    static float lastTemp = 0.0f;
+    static float dTerm = 0.0f;
+    static bool active = false;
+
+    if (printer.setTemp <= 0.0f) {
+        active = false;
+        writeHeater(0);
+        return;
+    }
+    if (!active) {
+        active = true;
+        printer.integral = 0.0f;
+        dTerm = 0.0f;
+        lastTemp = printer.currentTemp;
+        printer.lastTime = now - PID_INTERVAL_MS;
+    }
+    if (now - printer.lastTime < PID_INTERVAL_MS) return;
+
+    float elapsed = (now - printer.lastTime) / 1000.0f;
+    printer.lastTime = now;
+
+    float error = printer.setTemp - printer.currentTemp;
+    // Derivative on measurement, low-passed: one ADC count is ~0.9 degC at 200 degC
+    float rate = (printer.currentTemp - lastTemp) / elapsed;
+    lastTemp = printer.currentTemp;
+    dTerm += 0.25f * (rate - dTerm);
+
+    float base = printer.Kp * error - printer.Kd * dTerm;
+    float integral = printer.integral + error * elapsed;
+    float output = base + printer.Ki * integral;
+    // Anti-windup: do not integrate further into saturation
+    if (!((output > 1.0f && error > 0.0f) || (output < 0.0f && error < 0.0f))) {
+        printer.integral = constrain(integral, -PID_INTEGRAL_LIMIT, PID_INTEGRAL_LIMIT);
+    }
+    output = constrain(base + printer.Ki * printer.integral, 0.0f, 1.0f);
+    writeHeater((int)(output * 255.0f + 0.5f));
+}
+
+static void updateHeatStable(unsigned long now) {
+    if (printer.setTemp <= 0.0f) {
+        printer.heatDoneBeeped = false;
+        heatStableStart = 0;
+        return;
+    }
+    if (fabs(printer.currentTemp - printer.setTemp) >= TEMP_REACHED_WINDOW_C) {
+        heatStableStart = 0;
+        return;
+    }
+    if (heatStableStart == 0) heatStableStart = now;
+    if (!printer.heatDoneBeeped && now - heatStableStart >= stableHoldTime) {
+#ifndef NO_TUNES
+        playTune(TUNE_HEAT_DONE);
+#else
+        simpleBeep(buzzerPin, 1000, 200);
+#endif
+        printer.heatDoneBeeped = true;
+    }
 }
 
 void controlHeater() {
-    static unsigned long heatStart = 0;
+    static uint8_t badReadings = 0;
+    unsigned long now = millis();
+    heaterWatchdogKick();
 
-    if (printer.setTemp > MAX_HOTEND_TEMP_C) {
-        printer.setTemp = MAX_HOTEND_TEMP_C;
+    if (printer.heaterFault) {
+        writeHeater(0);
+        return;
     }
+    if (printer.setTemp > MAX_HOTEND_TEMP_C) printer.setTemp = MAX_HOTEND_TEMP_C;
 
-    if (printer.setTemp > 0.0f) {
-        unsigned long now = millis();
-
-        if (!isfinite(printer.currentTemp) || printer.currentTemp < -100.0f || printer.currentTemp > 450.0f) {
-#if !(defined(SIMULATE_HEATER) || defined(SIMULATE_GCODE_INPUT))
-            analogWrite(heaterPin, 0);
-#endif
-            printer.setTemp = 0.0f;
-            printer.heaterOn = false;
-            heatStart = 0;
-            Serial.println(F("ERROR: Temp sensor fault"));
-            return;
+    // Sensor and over-temperature checks use the unfiltered reading
+    float t = printer.sensorTemp;
+    bool sensorBad = !isfinite(t) || t < MIN_HOTEND_TEMP_C;
+    bool tooHot = !sensorBad && t > MAX_HOTEND_TEMP_C + 15.0f;
+    if ((sensorBad && printer.setTemp > 0.0f) || tooHot) {
+        writeHeater(0);
+        if (++badReadings >= SENSOR_FAULT_SAMPLES) {
+            latchFault(sensorBad ? F("Temp sensor fault") : F("Over temperature"));
         }
-
-        if (printer.currentTemp > (MAX_HOTEND_TEMP_C + 20.0f)) {
-#if !(defined(SIMULATE_HEATER) || defined(SIMULATE_GCODE_INPUT))
-            analogWrite(heaterPin, 0);
-#endif
-            printer.setTemp = 0.0f;
-            printer.heaterOn = false;
-            heatStart = 0;
-            Serial.println(F("ERROR: Thermal runaway"));
-            return;
-        }
-
-        if (heatStart == 0) {
-            heatStart = now;
-        }
-
-        static int overshootCount = 0;
-        if (printer.currentTemp > printer.setTemp + 15.0f) {
-            overshootCount++;
-            if (overshootCount >= 3) {
-#if !(defined(SIMULATE_HEATER) || defined(SIMULATE_GCODE_INPUT))
-                analogWrite(heaterPin, 0);
-#endif
-                printer.setTemp = 0;
-                printer.heaterOn = false;
-                Serial.println(F("ERROR: Overshoot"));
-                heatStart = 0;
-                return;
-            }
-        } else {
-            overshootCount = 0;
-        }
-
-        if (fabs(printer.currentTemp - printer.setTemp) < 2.0f) {
-            heatStart = now; // reset timer once near target
-        }
-
-        if (heatStart > 0 && now - heatStart > 180000 && printer.extrusionTotalMM <= 0) {
-#if !(defined(SIMULATE_HEATER) || defined(SIMULATE_GCODE_INPUT))
-            analogWrite(heaterPin, 0);
-#endif
-            printer.setTemp = 0;
-            printer.heaterOn = false;
-            heatStart = 0;
-            Serial.println(F("ERROR: Heat timeout"));
-            return;
-        }
-
-        float elapsed = (now - printer.lastTime) / 1000.0f;
-        elapsed = max(elapsed, 0.001f);
-        printer.lastTime = now;
-
-        float error = printer.setTemp - printer.currentTemp;
-        float derivative = (error - printer.previousError) / elapsed;
-        printer.previousError = error;
-
-        float tentativeIntegral = printer.integral + error * elapsed;
-        float proportional = printer.Kp * error;
-        float derivativeTerm = printer.Kd * derivative;
-        float rawWithTentativeI = proportional + printer.Ki * tentativeIntegral + derivativeTerm;
-
-        bool saturatingHigh = (rawWithTentativeI > 1.0f) && (error > 0.0f);
-        bool saturatingLow = (rawWithTentativeI < 0.0f) && (error < 0.0f);
-        if (!(saturatingHigh || saturatingLow)) {
-            printer.integral = tentativeIntegral;
-        }
-        printer.integral = constrain(printer.integral, -PID_INTEGRAL_LIMIT, PID_INTEGRAL_LIMIT);
-
-        // PID output：範圍 0.0~1.0
-        float rawOutput = proportional + printer.Ki * printer.integral + derivativeTerm;
-        rawOutput = max(rawOutput, 0.0f);  // 不讓 PID 為負數
-
-        static float lastTemp = 0.0f;
-        float rampRate = (printer.currentTemp - lastTemp) / elapsed;
-        lastTemp = printer.currentTemp;
-
-        float deltaT = printer.setTemp - printer.currentTemp;
-        int maxOut = 255;
-
-        if (deltaT > 20.0f) {
-            maxOut = 255;  // 全力加熱
-        } else if (deltaT > 10.0f) {
-            maxOut = 200;
-        } else if (deltaT > 3.0f) {
-            maxOut = (rampRate > 1.0f) ? 80 : 120;
-        } else {
-            maxOut = 80;
-        }
-
-        // 限制輸出比例不超過1，再乘 maxOut
-        float outputRatio = constrain(rawOutput, 0.0f, 1.0f);
-        float scaledOutput = outputRatio * maxOut;
-
-        printer.lastOutput = scaledOutput;  // 儲存實際PWM輸出
-        printer.pwmValue = scaledOutput;
-
-#if !(defined(SIMULATE_HEATER) || defined(SIMULATE_GCODE_INPUT))
-        analogWrite(heaterPin, (int)scaledOutput);
-#endif
-        printer.heaterOn = scaledOutput > 0;
-
-        // 穩定判斷 + 音效提示
-        if (abs(printer.currentTemp - printer.setTemp) < 1.0f) {
-            if (!printer.heatDoneBeeped && heatStableStart == 0) {
-                heatStableStart = now;
-            }
-            if (!printer.heatDoneBeeped && (now - heatStableStart >= stableHoldTime)) {
-#ifndef NO_TUNES
-                playTune(TUNE_HEAT_DONE);
-#else
-                simpleBeep(buzzerPin, 1000, 200);
-#endif
-                printer.heatDoneBeeped = true;
-            }
-        } else {
-            heatStableStart = 0;
-        }
-    } else {
-#if !(defined(SIMULATE_HEATER) || defined(SIMULATE_GCODE_INPUT))
-        analogWrite(heaterPin, 0);
-#endif
-        printer.heaterOn = false;
-        printer.heatDoneBeeped = false;
-        heatStableStart = 0;
-        heatStart = 0;
+        return;
     }
+    badReadings = 0;
+
+    if (!checkThermalProtection(now)) return;
+    updatePid(now);
+    updateHeatStable(now);
 }
 
+// ----- Watchdog -----
+// Interrupt-then-reset mode. The ISR cuts the heater and halts, so a hung
+// firmware never restarts mid-print and old Nano bootloaders (which do not
+// clear the watchdog) are not sent into a reset loop. If interrupts are
+// blocked, the second timeout resets the MCU, which also releases the pin.
+void heaterWatchdogBegin() {
+    noInterrupts();
+    wdt_reset();
+    MCUSR &= ~_BV(WDRF);
+    WDTCSR = _BV(WDCE) | _BV(WDE);
+    WDTCSR = _BV(WDIE) | _BV(WDE) | _BV(WDP3); // 4 s
+    interrupts();
+}
 
+void heaterWatchdogKick() { wdt_reset(); }
+
+ISR(WDT_vect) {
+    digitalWrite(heaterPin, LOW);
+    wdt_disable();
+    noInterrupts();
+    for (;;) {}
+}

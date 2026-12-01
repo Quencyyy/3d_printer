@@ -17,6 +17,23 @@
 
 // Safety limits
 #define MAX_HOTEND_TEMP_C 280.0f
+#define MIN_HOTEND_TEMP_C -20.0f       // below this the sensor is considered broken
+#define SENSOR_FAULT_SAMPLES 3
+#define MIN_EXTRUDE_TEMP_C 170.0f      // E moves are ignored below this
+#define TEMP_REACHED_WINDOW_C 2.0f
+// Heating up: must gain this many degC in every period
+#define HEAT_WATCH_INCREASE_C 2.0f
+#define HEAT_WATCH_PERIOD_MS 30000UL
+// At temperature: leaving this band for the whole period is a runaway
+#define RUNAWAY_BELOW_C 10.0f
+#define RUNAWAY_ABOVE_C 15.0f
+#define RUNAWAY_PERIOD_MS 20000UL
+
+// PID gains produce a 0.0-1.0 output ratio
+#define DEFAULT_KP 0.086f
+#define DEFAULT_KI 0.0042f
+#define DEFAULT_KD 0.45f
+#define PID_INTERVAL_MS 100UL
 #define HOMING_TIMEOUT_MS 15000UL
 
 // Keep serial line reads from blocking the control loop for too long

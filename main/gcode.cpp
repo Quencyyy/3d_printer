@@ -162,7 +162,7 @@ static bool parseFloatParam(const char* gcode, char key, float& out) {
             const char* valStart = p + 1;
             while (*valStart == ' ') valStart++;
             char* endPtr = nullptr;
-            float parsed = strtof(valStart, &endPtr);
+            float parsed = strtod(valStart, &endPtr);
             if (endPtr != valStart) {
                 out = parsed;
                 return true;
@@ -271,7 +271,7 @@ static void handleMoveCommand(const char* gcode, bool allowExtrude) {
 void processGcode() {
     char gcode[GCODE_BUFFER_SIZE] = {0};
     if (printer.waitingForHeat) {
-        if (fabs(printer.currentTemp - printer.setTemp) < 1.0 && printer.heatDoneBeeped) {
+        if (fabs(printer.currentTemp - printer.setTemp) < TEMP_REACHED_WINDOW_C && printer.heatDoneBeeped) {
             printer.waitingForHeat = false;
             sendOk(F("Target temp reached"));
         }
@@ -296,7 +296,7 @@ void processGcode() {
                 if (parseFloatParam(gcode, 'S', target)) {
                     printer.setTemp = clampTargetTemp(target);
                     printer.heatDoneBeeped = false;
-                    printer.waitingForHeat = true;
+                    printer.waitingForHeat = printer.setTemp > 0.0f;
                     Serial.print(F("ok Heating to "));
                     Serial.println(printer.setTemp);
                 }
@@ -317,6 +317,14 @@ void processGcode() {
         cleanGcodeInPlace(gcode);
         strncpy(printer.currentCmd, gcode, sizeof(printer.currentCmd) - 1);
         printer.currentCmd[sizeof(printer.currentCmd) - 1] = '\0';
+
+        // After a heater fault only status and motor release are accepted.
+        // No "ok" is sent, so the host stops streaming.
+        if (printer.heaterFault && !commandIs(gcode, "M105") &&
+            !commandIs(gcode, "M114") && !commandIs(gcode, "M84")) {
+            Serial.println(F("Error: Halted by heater fault, reset board"));
+            return;
+        }
 
         if (commandIs(gcode, "G90")) {          // G90 - 進入絕對座標模式 (XYZ only)
 
@@ -356,7 +364,7 @@ void processGcode() {
             if (parseFloatParam(gcode, 'S', target)) {
                 printer.setTemp = clampTargetTemp(target);
                 printer.heatDoneBeeped = false;
-                printer.waitingForHeat = true;
+                printer.waitingForHeat = printer.setTemp > 0.0f;
                 Serial.print(F("ok Heating to "));
                 Serial.println(printer.setTemp);
             }

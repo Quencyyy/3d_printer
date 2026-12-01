@@ -4,11 +4,12 @@ struct PrinterState {
     // 溫度控制
     float setTemp;
     float currentTemp;
+    float sensorTemp;    // last unfiltered reading, for safety checks
+    bool heaterFault;    // latched until reset
     int rawTemp; // last raw ADC value for debugging
     bool heatDoneBeeped;
     bool waitingForHeat;
     float pwmValue;
-    float lastOutput;
 
     // 馬達與進度
     float posX, posY, posZ, posE;
@@ -27,7 +28,7 @@ struct PrinterState {
 
     // PID
     float Kp, Ki, Kd;
-    float integral, previousError;
+    float integral;
     unsigned long lastTime;
 
     // 暫停狀態 (M0)

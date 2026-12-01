@@ -1,6 +1,7 @@
 // Simulation flags are defined in config.h
 #include "config.h"
 
+#include <avr/wdt.h>
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 #include <math.h>
@@ -47,47 +48,61 @@ char lastDisplayContent[33] = {0};
 
 // 進度估算變數由 state 模組管理
 
+// Bump when the meaning of stored values changes
+const byte EEPROM_VERSION = 2;
+const int EEPROM_VERSION_ADDR = 32;
+
 void saveSettingsToEEPROM() {
     EEPROM.put(0, printer.Kp);
     EEPROM.put(4, printer.Ki);
     EEPROM.put(8, printer.Kd);
-    EEPROM.put(12, printer.setTemp);
+    EEPROM.put(12, 0.0f); // was the target temperature: never restore heat on boot
     EEPROM.put(16, stepsPerMM_X);
     EEPROM.put(20, stepsPerMM_Y);
     EEPROM.put(24, stepsPerMM_Z);
     EEPROM.put(28, stepsPerMM_E);
+    EEPROM.update(EEPROM_VERSION_ADDR, EEPROM_VERSION);
+}
+
+static bool validGain(float v) { return isfinite(v) && v >= 0.0f && v <= 1000.0f; }
+
+static void loadSteps(int addr, float& steps) {
+    float v;
+    EEPROM.get(addr, v);
+    if (isfinite(v) && v >= 1.0f && v <= 10000.0f) steps = v;
 }
 
 void loadSettingsFromEEPROM() {
-    EEPROM.get(0, printer.Kp);
-    EEPROM.get(4, printer.Ki);
-    EEPROM.get(8, printer.Kd);
-    EEPROM.get(12, printer.setTemp);
-    EEPROM.get(16, stepsPerMM_X);
-    EEPROM.get(20, stepsPerMM_Y);
-    EEPROM.get(24, stepsPerMM_Z);
-    EEPROM.get(28, stepsPerMM_E);
-
-    // Validate values in case EEPROM has never been written
-    if (!isfinite(printer.Kp) || !isfinite(printer.Ki) || !isfinite(printer.Kd)) {
-        printer.Kp = 0.6f;
-        printer.Ki = 0.05f;
-        printer.Kd = 1.2f;
+    // PID gains saved by older firmware used another tuning; keep defaults then
+    if (EEPROM.read(EEPROM_VERSION_ADDR) == EEPROM_VERSION) {
+        float p, i, d;
+        EEPROM.get(0, p);
+        EEPROM.get(4, i);
+        EEPROM.get(8, d);
+        if (validGain(p) && validGain(i) && validGain(d)) {
+            printer.Kp = p;
+            printer.Ki = i;
+            printer.Kd = d;
+        }
     }
-    if (!isfinite(stepsPerMM_X)) stepsPerMM_X = 25.0f;
-    if (!isfinite(stepsPerMM_Y)) stepsPerMM_Y = 25.0f;
-    if (!isfinite(stepsPerMM_Z)) stepsPerMM_Z = 25.0f;
-    if (!isfinite(stepsPerMM_E)) stepsPerMM_E = 25.0f;
-    if (!isfinite(printer.setTemp) || printer.setTemp < 0 || printer.setTemp > 300) {
-        printer.setTemp = 0.0f;
-    }
+    loadSteps(16, stepsPerMM_X);
+    loadSteps(20, stepsPerMM_Y);
+    loadSteps(24, stepsPerMM_Z);
+    loadSteps(28, stepsPerMM_E);
 }
 
-
-
-
+// A stuck I2C bus must not stall temperature control
+static bool lcdAvailable() {
+    static bool ok = true;
+    if (ok && Wire.getWireTimeoutFlag()) {
+        ok = false;
+        Serial.println(F("WARN: LCD I2C timeout, display disabled"));
+    }
+    return ok;
+}
 
 void showMessage(const char* line1, const char* line2) {
+    if (!lcdAvailable()) return;
     char newContent[33];
     for (int i = 0; i < 16; i++) {
         newContent[i] = (i < strlen(line1)) ? line1[i] : ' ';
@@ -289,6 +304,11 @@ void displayIdleScreen(int animPos) {
 }
 
 void updateLCD() {
+    if (!lcdAvailable()) return;
+    if (printer.heaterFault) {
+        showMessage("HEATER FAULT", "Reset board");
+        return;
+    }
     if (displayFrozen) {
         if (millis() - freezeStartTime < freezeDuration) {
             return;
@@ -432,10 +452,14 @@ void runMotorHoldTask() {
 }
 
 void setup() {
+    MCUSR = 0;
+    wdt_disable();
+    digitalWrite(heaterPin, LOW);
+    pinMode(heaterPin, OUTPUT);
+
     setupInterrupts();
     initButton(buttonPin);
 
-    pinMode(heaterPin, OUTPUT);
     pinMode(buzzerPin, OUTPUT);
     pinMode(motorEnablePin, OUTPUT);
     
@@ -450,6 +474,8 @@ void setup() {
     pinMode(dirPinE, OUTPUT);
 
     digitalWrite(motorEnablePin, HIGH);
+    Wire.begin();
+    Wire.setWireTimeout(3000, true);
     lcd.init();
     lcd.backlight();
     lcd.setCursor(0, 0);
@@ -462,6 +488,7 @@ void setup() {
     Serial.setTimeout(SERIAL_READ_TIMEOUT_MS);
     resetPrinterState();
     loadSettingsFromEEPROM();
+    heaterWatchdogBegin();
 }
 
 void loop() {

@@ -9,4 +9,6 @@
 float readThermistor(int pin);
 void readTemperature();
 void controlHeater();
+void heaterWatchdogBegin();
+void heaterWatchdogKick();
 extern const unsigned long stableHoldTime;
