@@ -5,9 +5,8 @@
 #include <Arduino.h>
 
 void processGcode();
-void sendOk(const __FlashStringHelper* msg = nullptr);
-void sendOk(const char* msg);
-void sendOk();
+void pumpSerial();
+void haltPrinter(const __FlashStringHelper* reason);
 void enterPauseMode();
 #include "motion.h"
 
@@ -20,6 +19,7 @@ extern float stepsPerMM_E;
 // Positioning mode flag for X/Y/Z axes (true = absolute mode)
 extern bool useAbsoluteXYZ;
 extern bool useRelativeE;
+extern unsigned long heatStableStart;
 extern float feedrateMultiplier;
 extern float flowrateMultiplier;
 

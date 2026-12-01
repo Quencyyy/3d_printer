@@ -96,7 +96,7 @@ static bool lcdAvailable() {
     static bool ok = true;
     if (ok && Wire.getWireTimeoutFlag()) {
         ok = false;
-        Serial.println(F("WARN: LCD I2C timeout, display disabled"));
+        Serial.println(F("echo:LCD I2C timeout, display disabled"));
     }
     return ok;
 }
@@ -305,8 +305,9 @@ void displayIdleScreen(int animPos) {
 
 void updateLCD() {
     if (!lcdAvailable()) return;
-    if (printer.heaterFault) {
-        showMessage("HEATER FAULT", "Reset board");
+    if (printer.halted) {
+        showMessage(printer.heaterFault ? "HEATER FAULT" : "HALTED",
+                    printer.heaterFault ? "Reset board" : "Send M999");
         return;
     }
     if (displayFrozen) {
@@ -361,6 +362,7 @@ void checkButton() {
     if (printer.paused) {
         if (justPressed()) {
             printer.paused = false;
+            Serial.println(F("echo:resumed"));
             showMessage("Resuming", "");
             delay(300);
             memset(lastDisplayContent, 0, sizeof(lastDisplayContent));
@@ -388,7 +390,7 @@ void checkButton() {
     if (state && !isLongPress && now - pressStartTime > 50) {
         if (longPressed(3000)) {
             enterPauseMode();
-            sendOk(F("Paused"));
+            Serial.println(F("echo:paused"));
             isLongPress = true;
         }
     }
@@ -425,6 +427,7 @@ void enterPauseMode() {
 void runTemperatureTask() {
     readTemperature();
     controlHeater();
+    pumpSerial();
 }
 
 void runInputTask() {
@@ -437,9 +440,7 @@ void runDisplayTask() {
 }
 
 void runGcodeTask() {
-    if (!printer.paused) {
-        processGcode();
-    }
+    processGcode();
 }
 
 void runMotorHoldTask() {
@@ -485,13 +486,14 @@ void setup() {
     lastDisplaySwitch = millis();
 
     Serial.begin(115200);
-    Serial.setTimeout(SERIAL_READ_TIMEOUT_MS);
     resetPrinterState();
     loadSettingsFromEEPROM();
     heaterWatchdogBegin();
+    Serial.println(F("start MiniPrinter PROTO:1"));
 }
 
 void loop() {
+    pumpSerial();
     unsigned long now = millis();
 
     static unsigned long lastTempTask = 0;

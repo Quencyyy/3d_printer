@@ -11,6 +11,7 @@ void resetPrinterState() {
     printer.rawTemp = 0;
     printer.sensorTemp = 25.0f;
     printer.heaterFault = false;
+    printer.halted = false;
     printer.heatDoneBeeped = false;
     printer.waitingForHeat = false;
 

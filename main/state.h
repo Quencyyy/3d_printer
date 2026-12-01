@@ -6,6 +6,7 @@ struct PrinterState {
     float currentTemp;
     float sensorTemp;    // last unfiltered reading, for safety checks
     bool heaterFault;    // latched until reset
+    bool halted;         // refuses motion and heating until M999
     int rawTemp; // last raw ADC value for debugging
     bool heatDoneBeeped;
     bool waitingForHeat;

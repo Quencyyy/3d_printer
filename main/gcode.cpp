@@ -1,520 +1,517 @@
-// gcode.cpp
+// gcode.cpp - serial protocol and command execution (see PROTOCOL.md)
 #include "gcode.h"
 #include "tunes.h"
 #include "state.h"
-#include <LiquidCrystal_I2C.h>
+#include "pins.h"
+#include "temp_control.h"
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
 #include <ctype.h>
 #include "config.h"
 
-static const size_t GCODE_BUFFER_SIZE = 96;
-
-// Unified serial response helpers
-void sendOk(const __FlashStringHelper* msg) {
-    Serial.print(F("ok"));
-    if (msg) {
-        Serial.print(' ');
-        Serial.print(msg);
-    }
-    Serial.println();
-}
-
-void sendOk(const char* msg) {
-    Serial.print(F("ok"));
-    if (msg && msg[0]) {
-        Serial.print(' ');
-        Serial.print(msg);
-    }
-    Serial.println();
-}
-
-void sendOk() {
-    Serial.println(F("ok"));
-}
-
-// 外部變數宣告
-extern bool useAbsoluteXYZ;
-extern bool useRelativeE;
-extern float feedrateMultiplier;
-extern float flowrateMultiplier;
 extern int currentFeedrate;
-extern const int stepPinX, dirPinX, stepPinY, dirPinY, stepPinZ, dirPinZ, stepPinE, dirPinE;
-extern const int endstopX, endstopY, endstopZ;
-extern const int motorEnablePin;
-extern const int buzzerPin;
-extern void playTune(int tune);
 extern void saveSettingsToEEPROM();
-extern void updateProgress();
-extern float stepsPerMM_X, stepsPerMM_Y, stepsPerMM_Z, stepsPerMM_E;
-extern LiquidCrystal_I2C lcd;
-extern char lastDisplayContent[33];
-extern void showMessage(const char*, const char*);
+
+static const uint8_t LINE_SIZE = 96;
+static const char RT_ABORT = 0x18; // Ctrl-X, acted on at any time
+
+static char rxBuf[LINE_SIZE];
+static uint8_t rxLen = 0;
+static bool rxOverflow = false;
+static bool rxReady = false;
+
+static long lastLine = 0;        // last accepted line number
+static bool strictLines = false; // set by M110 P1: only numbered lines are accepted
+static bool cmdActive = false;   // a command is waiting for its "ok"
+static bool cmdNumbered = false;
+static bool waitingForButton = false;
+static unsigned long lastRxTime = 0;
+static unsigned long reportInterval = 0;
+static unsigned long lastReport = 0;
 
 #ifdef SIMULATE_GCODE_INPUT
 static const char *debugCommands[] = {
-    "M104 S200",
-    "M290 E100",
-    "G90",
-    "G92 X0 Y0 Z0 E0",
-    "G1 X10 Y10 F800",
-    "G1 E50 F600",
-    "G1 X20 Y20 F800",
-    "G1 E100 F600",
-    "M105",
-    "M400",
+    "M104 S200", "M290 E100", "G90", "G92 X0 Y0 Z0 E0", "G1 X10 Y10 F800",
+    "G1 E50 F600", "G1 X20 Y20 F800", "G1 E100 F600", "M105", "M400",
 };
-static const int debugCommandCount = sizeof(debugCommands) / sizeof(debugCommands[0]);
-static int debugIndex = 0;
+static const uint8_t debugCommandCount = sizeof(debugCommands) / sizeof(debugCommands[0]);
+static uint8_t debugIndex = 0;
 #endif
 
-static void trimWhitespaceInPlace(char* text) {
-    if (!text) return;
-    size_t len = strlen(text);
-    size_t start = 0;
-    while (start < len && isspace((unsigned char)text[start])) start++;
-    size_t end = len;
-    while (end > start && isspace((unsigned char)text[end - 1])) end--;
-    if (start > 0) {
-        memmove(text, text + start, end - start);
+// ----- Replies: every accepted line gets exactly one "ok" or "!!" -----
+
+static void beginOk() {
+    Serial.print(F("ok"));
+    if (cmdNumbered) {
+        Serial.print(F(" N"));
+        Serial.print(lastLine);
     }
-    text[end - start] = '\0';
+    cmdActive = false;
 }
 
-static bool getGcodeInput(char* out, size_t outLen) {
-    if (!out || outLen == 0) return false;
-    out[0] = '\0';
-#ifdef SIMULATE_GCODE_INPUT
-    if (debugIndex < debugCommandCount) {
-        strncpy(out, debugCommands[debugIndex++], outLen - 1);
-        out[outLen - 1] = '\0';
-        Serial.print(F("DBG> "));
-        Serial.println(out);
-        return true;
+static void finishCommand() {
+    if (!cmdActive) return; // already answered, e.g. by a halt
+    beginOk();
+    Serial.println();
+}
+
+static void printTemps() {
+    Serial.print(F("T:"));
+    Serial.print(printer.currentTemp, 1);
+    Serial.print(F(" /"));
+    Serial.print(printer.setTemp, 1);
+}
+
+void haltPrinter(const __FlashStringHelper* reason) {
+    digitalWrite(heaterPin, LOW);
+    printer.setTemp = 0.0f;
+    printer.heaterOn = false;
+    printer.pwmValue = 0.0f;
+    printer.waitingForHeat = false;
+    printer.dwellActive = false;
+    printer.paused = false;
+    printer.halted = true;
+    waitingForButton = false;
+    cmdActive = false;
+    rxReady = false;
+    rxLen = 0;
+    rxOverflow = false;
+    Serial.print(F("!! "));
+    Serial.println(reason);
+}
+
+// Automatic report, also sent while a command is running. N lets the host
+// tell a lost line or a lost "ok" from a command that is still busy.
+static void reportStatus() {
+    unsigned long now = millis();
+    if (reportInterval == 0 || now - lastReport < reportInterval) return;
+    lastReport = now;
+    printTemps();
+    Serial.print(F(" S:"));
+    if (printer.halted) Serial.print(F("halted"));
+    else if (printer.paused) Serial.print(F("paused"));
+    else if (cmdActive) Serial.print(F("busy"));
+    else Serial.print(F("idle"));
+    Serial.print(F(" N"));
+    Serial.println(lastLine);
+}
+
+// The heater must not stay on forever when the host disappears.
+static void checkHostTimeout() {
+    if (printer.setTemp <= 0.0f || (cmdActive && !printer.paused)) {
+        if (cmdActive) lastRxTime = millis();
+        return;
     }
-#endif
-    if (!Serial.available()) return false;
-
-    size_t readLen = Serial.readBytesUntil('\n', out, outLen - 1);
-    out[readLen] = '\0';
-    trimWhitespaceInPlace(out);
-    return readLen > 0;
+    if (millis() - lastRxTime >= HOST_TIMEOUT_MS) haltPrinter(F("HOST_TIMEOUT"));
 }
 
-static bool isDigitChar(char c) {
-    return c >= '0' && c <= '9';
-}
-
-static float clampTargetTemp(float target) {
-    if (isnan(target)) return 0.0f;
-    if (target < 0.0f) return 0.0f;
-    if (target > MAX_HOTEND_TEMP_C) return MAX_HOTEND_TEMP_C;
-    return target;
-}
-
-// Remove line numbers (Nxxx) and checksums (*xxx) from a raw G-code line
-static void cleanGcodeInPlace(char* src) {
-    if (!src) return;
-    size_t srcLen = strlen(src);
-    char out[GCODE_BUFFER_SIZE];
-    size_t w = 0;
-    for (size_t i = 0; i < srcLen && w < sizeof(out) - 1; ) {
-        char c = src[i];
-        if ((c == 'N' || c == 'n') && i + 1 < srcLen &&
-            (isDigitChar(src[i + 1]) || src[i + 1] == '-')) {
-            i++;
-            while (i < srcLen && (isDigitChar(src[i]) || src[i] == '-')) i++;
-            if (i < srcLen && src[i] == ' ') i++;
+void pumpSerial() {
+    while (Serial.available()) {
+        int c = Serial.peek();
+        if (c == RT_ABORT) {
+            Serial.read();
+            haltPrinter(F("ABORTED"));
             continue;
         }
-        if (c == '*') {
-            i++;
-            while (i < srcLen && isDigitChar(src[i])) i++;
-            continue;
-        }
-        out[w++] = (char)toupper((unsigned char)c);
-        i++;
-    }
-    out[w] = '\0';
-    strncpy(src, out, GCODE_BUFFER_SIZE - 1);
-    src[GCODE_BUFFER_SIZE - 1] = '\0';
-    trimWhitespaceInPlace(src);
-}
-
-static bool commandIs(const char* gcode, const char* command) {
-    if (!gcode || !command) return false;
-    size_t n = strlen(command);
-    if (strncmp(gcode, command, n) != 0) return false;
-    char tail = gcode[n];
-    if (tail == '\0') return true;
-    if (isspace((unsigned char)tail)) return true;
-    if (tail == ';') return true;
-    if (isalpha((unsigned char)tail)) return true;
-    return false;
-}
-
-static bool parseFloatParam(const char* gcode, char key, float& out) {
-    if (!gcode) return false;
-    const char* p = gcode;
-    while (*p) {
-        if (*p == key) {
-            const char* valStart = p + 1;
-            while (*valStart == ' ') valStart++;
-            char* endPtr = nullptr;
-            float parsed = strtod(valStart, &endPtr);
-            if (endPtr != valStart) {
-                out = parsed;
-                return true;
+        if (rxReady) break; // keep the rest until this line is handled
+        Serial.read();
+        lastRxTime = millis();
+        if (c == '\n' || c == '\r') {
+            if (rxLen > 0 || rxOverflow) {
+                rxBuf[rxLen] = '\0';
+                rxReady = true;
+                // Emergency stop must work while another command is running
+                if (strncmp(rxBuf, "M112", 4) == 0) haltPrinter(F("ABORTED"));
             }
+        } else if (rxLen < LINE_SIZE - 1) {
+            rxBuf[rxLen++] = (char)toupper(c);
+        } else {
+            rxOverflow = true;
         }
-        p++;
     }
-    return false;
+    reportStatus();
+    checkHostTimeout();
 }
 
-static bool parseLongParam(const char* gcode, char key, long& out) {
-    if (!gcode) return false;
-    const char* p = gcode;
-    while (*p) {
-        if (*p == key) {
-            const char* valStart = p + 1;
-            while (*valStart == ' ') valStart++;
-            char* endPtr = nullptr;
-            long parsed = strtol(valStart, &endPtr, 10);
-            if (endPtr != valStart) {
-                out = parsed;
-                return true;
-            }
-        }
-        p++;
+// ----- Parsing -----
+
+// Parses a plain decimal. Unlike strtod it rejects exponents (X1E5), INF and NAN.
+static bool parseNumber(const char* p, float& out) {
+    char num[16];
+    uint8_t n = 0;
+    bool digit = false;
+    while (*p == ' ') p++;
+    while (n < sizeof(num) - 1 && (isdigit((unsigned char)*p) || *p == '.' ||
+                                   (n == 0 && (*p == '-' || *p == '+')))) {
+        if (isdigit((unsigned char)*p)) digit = true;
+        num[n++] = *p++;
     }
-    return false;
+    num[n] = '\0';
+    if (!digit) return false;
+    out = (float)atof(num);
+    return true;
 }
 
-static bool hasParam(const char* gcode, char key) {
-    return gcode && strchr(gcode, key) != nullptr;
+static bool param(const char* line, char key, float& out) {
+    const char* p = strchr(line, key);
+    return p && parseNumber(p + 1, out);
 }
 
-static void handleMoveCommand(const char* gcode, bool allowExtrude) {
-    float feedrate;
-    if (parseFloatParam(gcode, 'F', feedrate)) {
-        int parsed = (int)lroundf(feedrate);
-        if (parsed > 0) currentFeedrate = parsed;
+static bool hasParam(const char* line, char key) { return strchr(line, key) != nullptr; }
+
+static void stripComments(char* s) {
+    char* w = s;
+    bool paren = false;
+    for (char* r = s; *r && *r != ';'; r++) {
+        if (*r == '(') paren = true;
+        else if (*r == ')') paren = false;
+        else if (!paren) *w++ = *r;
     }
+    while (w > s && isspace((unsigned char)w[-1])) w--;
+    *w = '\0';
+}
+
+static void requestResend() {
+    Serial.print(F("rs N"));
+    Serial.println(lastLine + 1);
+}
+
+// Validates "N<line> <command>*<checksum>". Returns the command to execute,
+// or nullptr when the line was rejected or answered here.
+static char* acceptLine(char* line, bool overflow) {
+    cmdNumbered = false;
+    while (*line == ' ') line++;
+    if (overflow) { requestResend(); return nullptr; }
+
+    if (*line != 'N') {
+        // A damaged numbered line may have lost its 'N' but still has '*'
+        if (strchr(line, '*') || strictLines) { requestResend(); return nullptr; }
+        stripComments(line);
+        cmdActive = true;
+        return line;
+    }
+
+    char* star = strrchr(line, '*');
+    if (!star || !isdigit((unsigned char)star[1])) { requestResend(); return nullptr; }
+    uint8_t sum = 0;
+    for (char* p = line; p < star; p++) sum ^= (uint8_t)*p;
+    char* end;
+    long given = strtol(star + 1, &end, 10);
+    while (*end == ' ') end++;
+    if (*end || given != sum) { requestResend(); return nullptr; }
+    *star = '\0';
+
+    long n = strtol(line + 1, &end, 10);
+    char* cmd = end;
+    while (*cmd == ' ') cmd++;
+    stripComments(cmd);
+
+    if (strncmp(cmd, "M110", 4) == 0 && !isdigit((unsigned char)cmd[4])) {
+        char* p = strchr(cmd, 'N');
+        lastLine = p ? strtol(p + 1, nullptr, 10) : n;
+        strictLines = strchr(cmd, 'P') != nullptr;
+    } else if (n == lastLine) {
+        // The host missed our answer: acknowledge again, never run it twice
+        if (printer.halted) { Serial.println(F("!! HALTED")); return nullptr; }
+        cmdNumbered = true;
+        cmdActive = true;
+        finishCommand();
+        return nullptr;
+    } else if (n != lastLine + 1) {
+        requestResend();
+        return nullptr;
+    } else {
+        lastLine = n;
+    }
+    cmdNumbered = true;
+    cmdActive = true;
+    return cmd;
+}
+
+// ----- Commands -----
+
+static void handleMove(const char* g, bool allowExtrude) {
+    float f;
+    if (param(g, 'F', f) && f >= 1.0f) currentFeedrate = (int)min(f, 30000.0f);
 
     float tx = 0, ty = 0, tz = 0, te = 0;
-    bool hx = parseFloatParam(gcode, 'X', tx);
-    bool hy = parseFloatParam(gcode, 'Y', ty);
-    bool hz = parseFloatParam(gcode, 'Z', tz);
-    bool he = allowExtrude ? parseFloatParam(gcode, 'E', te) : false;
-
+    bool hx = param(g, 'X', tx);
+    bool hy = param(g, 'Y', ty);
+    bool hz = param(g, 'Z', tz);
+    bool he = allowExtrude && param(g, 'E', te);
     if (useAbsoluteXYZ) {
         if (!hx) tx = printer.posX;
         if (!hy) ty = printer.posY;
         if (!hz) tz = printer.posZ;
     }
-
-    if (allowExtrude) {
-        if (useRelativeE) {
-            if (!he) te = 0;
-        } else {
-            if (!he) te = printer.posE;
-        }
-    } else {
-        te = useRelativeE ? 0 : printer.posE;
-    }
-
-    float distX = useAbsoluteXYZ ? tx - printer.posX : tx;
-    float distY = useAbsoluteXYZ ? ty - printer.posY : ty;
-    float distZ = useAbsoluteXYZ ? tz - printer.posZ : tz;
     float distE = 0;
-    if (allowExtrude) {
-        distE = useRelativeE ? te : (te - printer.posE);
-        distE *= flowrateMultiplier;
+    if (he) distE = (useRelativeE ? te : te - printer.posE) * flowrateMultiplier;
+    float targetE = useRelativeE ? distE : printer.posE + distE;
+
+    printer.nextX = tx;
+    printer.nextY = ty;
+    printer.nextZ = tz;
+    printer.nextE = targetE;
+
+    float rate = constrain(currentFeedrate * feedrateMultiplier, 1.0f, 30000.0f);
+    moveAxes(tx, ty, tz, targetE, (int)rate);
+}
+
+static void echoLine(const __FlashStringHelper* msg, const char* g) {
+    Serial.print(F("echo:"));
+    Serial.print(msg);
+    Serial.println(g);
+}
+
+static bool homeOne(int stepPin, int dirPin, int endstop, const char* label, float& pos) {
+    if (!homeAxis(stepPin, dirPin, endstop, label, HOMING_TIMEOUT_MS)) {
+        if (!printer.halted) haltPrinter(F("HOMING_FAILED"));
+        return false;
+    }
+    pos = 0.0f;
+    echoLine(F("homed "), label);
+    return true;
+}
+
+static void handleHome(const char* g) {
+    bool hx = hasParam(g, 'X'), hy = hasParam(g, 'Y'), hz = hasParam(g, 'Z');
+    if (!hx && !hy && !hz) hx = hy = hz = true;
+    // Stop at the first failure so a lost X never drives Z into the bed
+    if (hx && !homeOne(stepPinX, dirPinX, endstopX, "X", printer.posX)) return;
+    if (hy && !homeOne(stepPinY, dirPinY, endstopY, "Y", printer.posY)) return;
+    if (hz) homeOne(stepPinZ, dirPinZ, endstopZ, "Z", printer.posZ);
+}
+
+static void setSteps(const char* g, char axis, float& spm) {
+    float v;
+    if (param(g, axis, v) && v >= 1.0f && v <= 10000.0f) spm = v;
+}
+
+static void printSettings() {
+    Serial.print(F("M301 P")); Serial.print(printer.Kp, 4);
+    Serial.print(F(" I")); Serial.print(printer.Ki, 4);
+    Serial.print(F(" D")); Serial.println(printer.Kd, 4);
+    Serial.print(F("M92 X")); Serial.print(stepsPerMM_X);
+    Serial.print(F(" Y")); Serial.print(stepsPerMM_Y);
+    Serial.print(F(" Z")); Serial.print(stepsPerMM_Z);
+    Serial.print(F(" E")); Serial.println(stepsPerMM_E);
+}
+
+static void echoValue(const __FlashStringHelper* name, float value) {
+    Serial.print(F("echo:"));
+    Serial.print(name);
+    Serial.println(value);
+}
+
+// Commands that finish later return without calling finishCommand().
+static void execute(char* g) {
+    float v;
+    char type = g[0];
+    int code = -1;
+    if ((type == 'G' || type == 'M') && isdigit((unsigned char)g[1])) code = atoi(g + 1);
+    if (code >= 0 && strchr(g, '.') && g[2] == '.') code = -1; // G0.5 etc.
+    const char* a = g + 1; // arguments, past the command letter
+
+    if (printer.halted) {
+        bool allowed = type == '\0' ||
+            (type == 'M' && (code == 105 || code == 110 || code == 114 || code == 115 ||
+                             code == 84 || code == 155 || code == 999));
+        if (!allowed) {
+            cmdActive = false;
+            Serial.println(F("!! HALTED"));
+            return;
+        }
     }
 
-    float targetE = useRelativeE ? distE : (printer.posE + distE);
-
-    printer.remainingStepsX = lroundf(fabsf(distX * stepsPerMM_X));
-    printer.remainingStepsY = lroundf(fabsf(distY * stepsPerMM_Y));
-    printer.remainingStepsZ = lroundf(fabsf(distZ * stepsPerMM_Z));
-    printer.remainingStepsE = lroundf(fabsf(distE * stepsPerMM_E));
-    printer.signX = (distX >= 0) ? 1 : -1;
-    printer.signY = (distY >= 0) ? 1 : -1;
-    printer.signZ = (distZ >= 0) ? 1 : -1;
-    printer.signE = (distE >= 0) ? 1 : -1;
-
-    printer.nextX = useAbsoluteXYZ ? tx : distX;
-    printer.nextY = useAbsoluteXYZ ? ty : distY;
-    printer.nextZ = useAbsoluteXYZ ? tz : distZ;
-    if (allowExtrude) {
-        printer.nextE = useRelativeE ? distE : targetE;
-    } else {
-        printer.nextE = useRelativeE ? 0 : printer.posE;
+    if (type == 'G') {
+        switch (code) {
+            case 0: handleMove(a, false); break;
+            case 1: handleMove(a, true); break;
+            case 4: {
+                float ms = 0;
+                if (param(a, 'S', v)) ms = v * 1000.0f;
+                else if (param(a, 'P', v)) ms = v;
+                if (ms > 0) {
+                    printer.dwellUntil = millis() + (unsigned long)ms;
+                    printer.dwellActive = true;
+                    return;
+                }
+                break;
+            }
+            case 21: break; // millimetres, the only supported unit
+            case 28: handleHome(a); break;
+            case 90: useAbsoluteXYZ = true; break;
+            case 91: useAbsoluteXYZ = false; break;
+            case 92: {
+                bool any = false;
+                if (param(a, 'X', v)) { printer.posX = v; any = true; }
+                if (param(a, 'Y', v)) { printer.posY = v; any = true; }
+                if (param(a, 'Z', v)) { printer.posZ = v; any = true; }
+                if (param(a, 'E', v)) { printer.posE = v; printer.extrusionStartMM = v; any = true; }
+                if (!any) {
+                    printer.posX = printer.posY = printer.posZ = printer.posE = 0.0f;
+                    printer.extrusionStartMM = 0.0f;
+                }
+                break;
+            }
+            default:
+                // Skipping an unknown motion command would ruin the print
+                haltPrinter(F("UNSUPPORTED_G"));
+                return;
+        }
+    } else if (type == 'M') {
+        switch (code) {
+            case 0:
+                waitingForButton = true;
+                enterPauseMode();
+                Serial.println(F("echo:paused"));
+                return;
+            case 82: useRelativeE = false; break;
+            case 83: useRelativeE = true; break;
+            case 84:
+                digitalWrite(motorEnablePin, HIGH);
+                printer.motorsEnabled = false;
+                break;
+            case 92:
+                setSteps(a, 'X', stepsPerMM_X);
+                setSteps(a, 'Y', stepsPerMM_Y);
+                setSteps(a, 'Z', stepsPerMM_Z);
+                setSteps(a, 'E', stepsPerMM_E);
+                printSettings();
+                break;
+            case 104:
+            case 109:
+                if (!param(a, 'S', v) && !(code == 109 && param(a, 'R', v))) {
+                    echoLine(F("missing S: "), g);
+                    break;
+                }
+                printer.setTemp = constrain(v, 0.0f, MAX_HOTEND_TEMP_C);
+                printer.heatDoneBeeped = false;
+                heatStableStart = 0;
+                echoValue(F("target "), printer.setTemp);
+                if (code == 109 && printer.setTemp > 0.0f) {
+                    printer.waitingForHeat = true;
+                    return;
+                }
+                break;
+            case 105:
+                beginOk();
+                Serial.print(' ');
+                printTemps();
+                Serial.println();
+                return;
+            case 110: break; // handled in acceptLine()
+            case 112: haltPrinter(F("ABORTED")); return;
+            case 114:
+                Serial.print(F("X:")); Serial.print(printer.posX);
+                Serial.print(F(" Y:")); Serial.print(printer.posY);
+                Serial.print(F(" Z:")); Serial.print(printer.posZ);
+                Serial.print(F(" E:")); Serial.println(printer.posE);
+                break;
+            case 115: Serial.println(F("FIRMWARE_NAME:MiniPrinter PROTO:1")); break;
+            case 155:
+                if (param(a, 'S', v)) reportInterval = (unsigned long)(constrain(v, 0.0f, 60.0f) * 1000.0f);
+                break;
+            case 220:
+                if (param(a, 'S', v) && v >= 1.0f) feedrateMultiplier = v / 100.0f;
+                echoValue(F("feedrate % "), feedrateMultiplier * 100.0f);
+                break;
+            case 221:
+                if (param(a, 'S', v) && v >= 1.0f) flowrateMultiplier = v / 100.0f;
+                echoValue(F("flow % "), flowrateMultiplier * 100.0f);
+                break;
+            case 290:
+                if (param(a, 'E', v) && v > 0) {
+                    printer.extrusionTotalMM = v;
+                    printer.extrusionStartMM = printer.posE;
+                    printer.isExtrusionStartSynced = true;
+                    printer.progress = 0;
+                    echoValue(F("extrusion total "), v);
+                }
+                break;
+            case 301:
+                if (param(a, 'P', v) && v >= 0) printer.Kp = v;
+                if (param(a, 'I', v) && v >= 0) printer.Ki = v;
+                if (param(a, 'D', v) && v >= 0) printer.Kd = v;
+                saveSettingsToEEPROM();
+                printSettings();
+                break;
+            case 400:
+#ifndef NO_TUNES
+                playTune(DEFAULT_TUNE);
+#else
+                simpleBeep(buzzerPin, 1000, 200);
+#endif
+                break;
+            case 500: saveSettingsToEEPROM(); break;
+            case 503:
+                printSettings();
+                break;
+            case 999: // leave halt; a heater fault still needs a reset
+                if (printer.heaterFault) {
+                    cmdActive = false;
+                    Serial.println(F("!! HEATER_FAULT reset board"));
+                    return;
+                }
+                printer.halted = false;
+                break;
+            default: echoLine(F("ignored: "), g); break;
+        }
+    } else if (type != '\0') {
+        echoLine(F("ignored: "), g);
     }
-    printer.hasNextMove = true;
-
-    moveAxes(tx, ty, tz, targetE, lroundf(currentFeedrate * feedrateMultiplier));
-
-    printer.hasNextMove = false;
-    printer.remainingStepsX = printer.remainingStepsY = printer.remainingStepsZ = printer.remainingStepsE = 0;
-
-    Serial.print(F("ok Move"));
-    if (hx) { Serial.print(F(" X")); Serial.print(printer.posX); }
-    if (hy) { Serial.print(F(" Y")); Serial.print(printer.posY); }
-    if (hz) { Serial.print(F(" Z")); Serial.print(printer.posZ); }
-    if (allowExtrude && (he || distE != 0)) { Serial.print(F(" E")); Serial.print(printer.posE); }
-    Serial.println();
+    finishCommand();
 }
 
 void processGcode() {
-    char gcode[GCODE_BUFFER_SIZE] = {0};
+    pumpSerial();
+
     if (printer.waitingForHeat) {
-        if (fabs(printer.currentTemp - printer.setTemp) < TEMP_REACHED_WINDOW_C && printer.heatDoneBeeped) {
+        if (printer.heatDoneBeeped &&
+            fabs(printer.currentTemp - printer.setTemp) < TEMP_REACHED_WINDOW_C) {
             printer.waitingForHeat = false;
-            sendOk(F("Target temp reached"));
-        }
-        if (getGcodeInput(gcode, sizeof(gcode))) {
-            cleanGcodeInPlace(gcode);
-            if (commandIs(gcode, "M105")) {
-                Serial.print(F("ok T:"));
-                Serial.print(printer.currentTemp, 1);
-                Serial.print(F(" /"));
-                Serial.print(printer.setTemp, 1);
-                Serial.println(F(" B:0.0 /0.0"));
-            } else if (commandIs(gcode, "M104")) {
-                float target;
-                if (parseFloatParam(gcode, 'S', target)) {
-                    printer.setTemp = clampTargetTemp(target);
-                    printer.heatDoneBeeped = false;
-                    Serial.print(F("ok Set temperature to "));
-                    Serial.println(printer.setTemp);
-                }
-            } else if (commandIs(gcode, "M109")) {
-                float target;
-                if (parseFloatParam(gcode, 'S', target)) {
-                    printer.setTemp = clampTargetTemp(target);
-                    printer.heatDoneBeeped = false;
-                    printer.waitingForHeat = printer.setTemp > 0.0f;
-                    Serial.print(F("ok Heating to "));
-                    Serial.println(printer.setTemp);
-                }
-            }
+            finishCommand();
         }
         return;
     }
-
     if (printer.dwellActive) {
         if ((long)(millis() - printer.dwellUntil) >= 0) {
             printer.dwellActive = false;
-            sendOk(F("Dwell done"));
+            finishCommand();
         }
         return;
     }
-
-    if (getGcodeInput(gcode, sizeof(gcode))) {
-        cleanGcodeInPlace(gcode);
-        strncpy(printer.currentCmd, gcode, sizeof(printer.currentCmd) - 1);
-        printer.currentCmd[sizeof(printer.currentCmd) - 1] = '\0';
-
-        // After a heater fault only status and motor release are accepted.
-        // No "ok" is sent, so the host stops streaming.
-        if (printer.heaterFault && !commandIs(gcode, "M105") &&
-            !commandIs(gcode, "M114") && !commandIs(gcode, "M84")) {
-            Serial.println(F("Error: Halted by heater fault, reset board"));
-            return;
-        }
-
-        if (commandIs(gcode, "G90")) {          // G90 - 進入絕對座標模式 (XYZ only)
-
-            useAbsoluteXYZ = true;
-            sendOk(F("G90 XYZ absolute"));
-        } else if (commandIs(gcode, "G91")) {   // G91 - 進入相對座標模式 (XYZ only)
-            useAbsoluteXYZ = false;
-            sendOk(F("G91 XYZ relative"));
-        } else if (commandIs(gcode, "M82")) {   // M82 - Extruder absolute mode
-            useRelativeE = false;
-            sendOk(F("M82 E absolute"));
-        } else if (commandIs(gcode, "M83")) {   // M83 - Extruder relative mode
-            useRelativeE = true;
-            sendOk(F("M83 E relative"));
-        } else if (commandIs(gcode, "G92")) {   // G92 - 手動設定目前座標（包含 E 也會同步進度起點）
-            float value;
-            if (parseFloatParam(gcode, 'X', value)) printer.posX = value;
-            if (parseFloatParam(gcode, 'Y', value)) printer.posY = value;
-            if (parseFloatParam(gcode, 'Z', value)) printer.posZ = value;
-            if (parseFloatParam(gcode, 'E', value)) {
-                printer.posE = value;
-                printer.extrusionStartMM = printer.posE;  // 同步進度起點，避免重設座標後估算錯誤
-                sendOk(F("G92 E origin reset"));
-            } else {
-                sendOk(F("G92 Origin set"));
-            }
-        } else if (commandIs(gcode, "M104")) {  // M104 Snnn - 設定加熱目標溫度（不等待）
-            float target;
-            if (parseFloatParam(gcode, 'S', target)) {
-                printer.setTemp = clampTargetTemp(target);
-                printer.heatDoneBeeped = false;
-                Serial.print(F("ok Set temperature to "));
-                Serial.println(printer.setTemp);
-            }
-        } else if (commandIs(gcode, "M109")) {  // M109 Snnn - 設定溫度並等待
-            float target;
-            if (parseFloatParam(gcode, 'S', target)) {
-                printer.setTemp = clampTargetTemp(target);
-                printer.heatDoneBeeped = false;
-                printer.waitingForHeat = printer.setTemp > 0.0f;
-                Serial.print(F("ok Heating to "));
-                Serial.println(printer.setTemp);
-            }
-        } else if (commandIs(gcode, "M105")) {  // M105 - 回報目前溫度
-            Serial.print(F("ok T:"));
-            Serial.print(printer.currentTemp, 1);
-            Serial.print(F(" /"));
-            Serial.print(printer.setTemp, 1);
-            Serial.println(F(" B:0.0 /0.0"));
-        } else if (commandIs(gcode, "M114")) {  // M114 - 回報目前座標
-            Serial.print(F("ok X:")); Serial.print(printer.posX);
-            Serial.print(F(" Y:")); Serial.print(printer.posY);
-            Serial.print(F(" Z:")); Serial.print(printer.posZ);
-            Serial.print(F(" E:")); Serial.println(printer.posE);
-        } else if (commandIs(gcode, "M0")) {    // M0 - 暫停等待按鈕
-            enterPauseMode();
-            printer.dwellActive = false;
-            sendOk(F("Paused"));
-        } else if (commandIs(gcode, "G4")) {    // G4 Snn or Pnn - 延遲
-            long ms = 0;
-            float sec;
-            long pMs;
-            if (parseFloatParam(gcode, 'S', sec)) {
-                ms = (long)(sec * 1000.0f);
-            } else if (parseLongParam(gcode, 'P', pMs)) {
-                ms = pMs;
-            }
-            if (ms <= 0) {
-                sendOk(F("Dwell 0 ms"));
-            } else {
-                printer.dwellUntil = millis() + (unsigned long)ms;
-                printer.dwellActive = true;
-                Serial.print(F("ok Dwell "));
-                Serial.print(ms);
-                Serial.println(F(" ms"));
-            }
-        } else if (commandIs(gcode, "M301")) {  // M301 Pn In Dn - 設定 PID 控制參數
-            float temp;
-            if (parseFloatParam(gcode, 'P', temp)) printer.Kp = temp;
-            if (parseFloatParam(gcode, 'I', temp)) printer.Ki = temp;
-            if (parseFloatParam(gcode, 'D', temp)) printer.Kd = temp;
-
-            saveSettingsToEEPROM();
-            Serial.print(F("ok Kp:")); Serial.print(printer.Kp);
-            Serial.print(F(" Ki:")); Serial.print(printer.Ki);
-            Serial.print(F(" Kd:")); Serial.println(printer.Kd);
-        } else if (commandIs(gcode, "M400")) {  // M400 - 播放選定音樂，列印完成提示
-#ifndef NO_TUNES
-            playTune(DEFAULT_TUNE);
-#else
-            simpleBeep(buzzerPin, 1000, 200);
-#endif
-            sendOk(F("Print Complete"));
-        } else if (commandIs(gcode, "M92")) {   // M92 - 設定各軸 steps/mm
-            float val;
-            if (parseFloatParam(gcode, 'X', val)) stepsPerMM_X = val;
-            if (parseFloatParam(gcode, 'Y', val)) stepsPerMM_Y = val;
-            if (parseFloatParam(gcode, 'Z', val)) stepsPerMM_Z = val;
-            if (parseFloatParam(gcode, 'E', val)) stepsPerMM_E = val;
-            sendOk(F("Steps per mm updated"));
-        } else if (commandIs(gcode, "M290")) { // M290 En - 設定進度總量
-            long val;
-            if (parseLongParam(gcode, 'E', val) && val > 0) {
-                printer.extrusionTotalMM = val;
-                printer.extrusionStartMM = printer.posE;
-                printer.isExtrusionStartSynced = true;
-                printer.progress = 0;
-                Serial.print(F("ok extrusionTotalMM set to "));
-                Serial.println(printer.extrusionTotalMM);
-            }
-        } else if (commandIs(gcode, "M220")) { // M220 Snnn - 調整移動速度倍率
-            float val;
-            if (parseFloatParam(gcode, 'S', val)) {
-                feedrateMultiplier = val / 100.0f;
-                Serial.print(F("ok Feedrate scale "));
-                Serial.print(val);
-                Serial.println(F("%"));
-            }
-        } else if (commandIs(gcode, "M221")) { // M221 Snnn - 調整擠出倍率
-            float val;
-            if (parseFloatParam(gcode, 'S', val)) {
-                flowrateMultiplier = val / 100.0f;
-                Serial.print(F("ok Flow scale "));
-                Serial.print(val);
-                Serial.println(F("%"));
-            }
-        } else if (commandIs(gcode, "M500")) {  // M500 - 儲存設定到 EEPROM
-            saveSettingsToEEPROM();
-            sendOk(F("Settings saved"));
-        } else if (commandIs(gcode, "M503")) {  // M503 - 印出目前參數
-            sendOk(F("Current settings"));
-            Serial.print(F("Kp = ")); Serial.println(printer.Kp);
-            Serial.print(F("Ki = ")); Serial.println(printer.Ki);
-            Serial.print(F("Kd = ")); Serial.println(printer.Kd);
-            Serial.print(F("Steps/mm X:")); Serial.println(stepsPerMM_X);
-            Serial.print(F("Steps/mm Y:")); Serial.println(stepsPerMM_Y);
-            Serial.print(F("Steps/mm Z:")); Serial.println(stepsPerMM_Z);
-            Serial.print(F("Steps/mm E:")); Serial.println(stepsPerMM_E);
-        } else if (commandIs(gcode, "M84")) {  // M84 - 馬達釋放
-            digitalWrite(motorEnablePin, HIGH);
-            printer.motorsEnabled = false;
-            sendOk(F("Motors disabled"));
-        } else if (commandIs(gcode, "G0")) {    // G0 - 快速移動，不擠料
-            handleMoveCommand(gcode, false);
-        } else if (commandIs(gcode, "G1")) {    // G1 - 執行軸移動
-            handleMoveCommand(gcode, true);
-        } else if (commandIs(gcode, "G28")) {   // G28 - 執行回原點並可指定軸
-            bool hx = hasParam(gcode, 'X');
-            bool hy = hasParam(gcode, 'Y');
-            bool hz = hasParam(gcode, 'Z');
-            bool ok = true;
-            if (!hx && !hy && !hz) {
-                hx = hy = hz = true; // 預設全部軸
-            }
-            if (hx) {
-                if (homeAxis(stepPinX, dirPinX, endstopX, "X", HOMING_TIMEOUT_MS)) {
-                    printer.posX = 0.0f;
-                } else {
-                    ok = false;
-                }
-            }
-            if (hy) {
-                if (homeAxis(stepPinY, dirPinY, endstopY, "Y", HOMING_TIMEOUT_MS)) {
-                    printer.posY = 0.0f;
-                } else {
-                    ok = false;
-                }
-            }
-            if (hz) {
-                if (homeAxis(stepPinZ, dirPinZ, endstopZ, "Z", HOMING_TIMEOUT_MS)) {
-                    printer.posZ = 0.0f;
-                } else {
-                    ok = false;
-                }
-            }
-            if (ok) {
-                sendOk(F("G28 Done"));
-            } else {
-                Serial.println(F("error: G28 failed"));
-            }
-        } else {  // 其他未知指令
-#ifdef STRICT_UNKNOWN_GCODE
-            Serial.print(F("error: Unknown cmd: "));
-            Serial.println(gcode);
-#else
-            Serial.print(F("ok Unknown cmd: "));
-            Serial.println(gcode);
-#endif
-        }
+    if (waitingForButton) { // M0 is answered once the button resumes
+        if (printer.paused) return;
+        waitingForButton = false;
+        finishCommand();
+        return;
     }
+    if (printer.paused) return;
+
+    char line[LINE_SIZE];
+#ifdef SIMULATE_GCODE_INPUT
+    if (!rxReady && debugIndex < debugCommandCount) {
+        strcpy(line, debugCommands[debugIndex++]);
+        Serial.print(F("DBG> "));
+        Serial.println(line);
+        cmdNumbered = false;
+        cmdActive = true;
+        execute(line);
+        return;
+    }
+#endif
+    if (!rxReady) return;
+    strcpy(line, rxBuf);
+    bool overflow = rxOverflow;
+    rxReady = false;
+    rxLen = 0;
+    rxOverflow = false;
+
+    char* cmd = acceptLine(line, overflow);
+    if (!cmd) return;
+    strncpy(printer.currentCmd, cmd, sizeof(printer.currentCmd) - 1);
+    printer.currentCmd[sizeof(printer.currentCmd) - 1] = '\0';
+    execute(cmd);
 }
-
-

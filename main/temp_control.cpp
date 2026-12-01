@@ -1,4 +1,5 @@
 #include "temp_control.h"
+#include "gcode.h"
 #include "pins.h"
 #include <Arduino.h>
 #include <math.h>
@@ -103,17 +104,9 @@ void readTemperature() {
 
 // Turn the heater off and refuse to heat again until the board is reset.
 static void latchFault(const __FlashStringHelper* reason) {
-    digitalWrite(heaterPin, LOW); // also detaches PWM from the pin
-    printer.setTemp = 0.0f;
-    printer.heaterOn = false;
-    printer.pwmValue = 0.0f;
-    printer.waitingForHeat = false;
-    if (!printer.heaterFault) {
-        printer.heaterFault = true;
-        Serial.print(F("Error: "));
-        Serial.print(reason);
-        Serial.println(F(" - heater locked, reset board"));
-    }
+    if (printer.heaterFault) return;
+    printer.heaterFault = true;
+    haltPrinter(reason);
 }
 
 static void writeHeater(int pwm) {
@@ -154,7 +147,7 @@ static bool checkThermalProtection(unsigned long now) {
                 watchTemp = temp; // still climbing, start a new window
                 timer = now;
             } else if (now - timer >= HEAT_WATCH_PERIOD_MS) {
-                latchFault(F("Heating failed"));
+                latchFault(F("HEATER_FAULT heating failed"));
                 return false;
             }
             break;
@@ -166,7 +159,7 @@ static bool checkThermalProtection(unsigned long now) {
                 watchTemp = temp;
                 timer = now;
             } else if (temp >= watchTemp + RUNAWAY_ABOVE_C) {
-                latchFault(F("Thermal runaway"));
+                latchFault(F("HEATER_FAULT thermal runaway"));
                 return false;
             }
             break;
@@ -174,7 +167,7 @@ static bool checkThermalProtection(unsigned long now) {
             if (temp > target - RUNAWAY_BELOW_C && temp < target + RUNAWAY_ABOVE_C) {
                 timer = now;
             } else if (now - timer >= RUNAWAY_PERIOD_MS) {
-                latchFault(F("Thermal runaway"));
+                latchFault(F("HEATER_FAULT thermal runaway"));
                 return false;
             }
             break;
@@ -260,7 +253,7 @@ void controlHeater() {
     if ((sensorBad && printer.setTemp > 0.0f) || tooHot) {
         writeHeater(0);
         if (++badReadings >= SENSOR_FAULT_SAMPLES) {
-            latchFault(sensorBad ? F("Temp sensor fault") : F("Over temperature"));
+            latchFault(sensorBad ? F("HEATER_FAULT temp sensor") : F("HEATER_FAULT over temperature"));
         }
         return;
     }

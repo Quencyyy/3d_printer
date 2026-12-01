@@ -50,7 +50,7 @@ static void moveWithAccel(int stepPin, long steps, long minDelay) {
             lastPoll = now;
             checkButton();
             runTemperatureTask();
-            if (printer.heaterFault) return;
+            if (printer.halted) return;
             if (displayMode == 1) updateLCD();
         }
 
@@ -119,7 +119,7 @@ bool homeAxis(int stepPin, int dirPin, int endstopPin, const char* label, unsign
         if ((long)(now - start) >= (long)timeoutMs) {
             digitalWrite(motorEnablePin, HIGH);
             printer.motorsEnabled = false;
-            Serial.print(F("ERROR: "));
+            Serial.print(F("echo:"));
             Serial.print(label);
             Serial.println(F(" Homing timeout"));
             return false;
@@ -133,17 +133,16 @@ bool homeAxis(int stepPin, int dirPin, int endstopPin, const char* label, unsign
             lastPoll = now;
             checkButton();
             runTemperatureTask();
-            if (printer.paused || printer.heaterFault) {
+            if (printer.paused || printer.halted) {
                 digitalWrite(motorEnablePin, HIGH);
                 printer.motorsEnabled = false;
-                Serial.print(F("ERROR: "));
+                Serial.print(F("echo:"));
                 Serial.print(label);
                 Serial.println(F(" Homing aborted"));
                 return false;
             }
         }
     }
-    Serial.print(F("ok ")); Serial.print(label); Serial.println(F(" Homed"));
     printer.lastMoveTime = millis();
     return true;
 }
@@ -191,7 +190,7 @@ static void moveWithAccelSync(long stepsX, long stepsY, long stepsZ, long stepsE
             lastPoll = now;
             checkButton();
             runTemperatureTask();
-            if (printer.heaterFault) return;
+            if (printer.halted) return;
             if (displayMode == 1) updateLCD();
         }
 
@@ -228,10 +227,14 @@ void moveAxes(float targetX, float targetY, float targetZ, float targetE, int fe
     long stepsZ = calculateSteps('Z', printer.posZ, distZ, spmZ);
     long stepsE = calculateSteps('E', printer.posE, distE, spmE);
 #ifndef SIMULATE_EXTRUDER
+    static bool coldWarned = false;
     if (stepsE > 0 && printer.currentTemp < MIN_EXTRUDE_TEMP_C) {
         // posE still advances so the skipped length is not extruded later
-        Serial.println(F("WARN: Cold extrusion prevented"));
+        if (!coldWarned) Serial.println(F("echo:cold extrusion prevented"));
+        coldWarned = true;
         stepsE = 0;
+    } else if (stepsE > 0) {
+        coldWarned = false;
     }
 #endif
 
@@ -245,9 +248,6 @@ void moveAxes(float targetX, float targetY, float targetZ, float targetE, int fe
     }
 
     if (distE != 0) {
-        if (printer.extrusionTotalMM == -1) {
-            Serial.println(F("WARN: extrusionTotalMM unset"));
-        }
         if (!printer.isExtrusionStartSynced) {
             printer.extrusionStartMM = printer.posE;
             printer.isExtrusionStartSynced = true;

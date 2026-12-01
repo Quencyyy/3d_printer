@@ -36,11 +36,8 @@
 #define PID_INTERVAL_MS 100UL
 #define HOMING_TIMEOUT_MS 15000UL
 
-// Keep serial line reads from blocking the control loop for too long
-#define SERIAL_READ_TIMEOUT_MS 5UL
-
-// Return `error:` for unsupported commands (Marlin-like host behavior)
-#define STRICT_UNKNOWN_GCODE
+// Heater on, nothing running and no serial data for this long: halt
+#define HOST_TIMEOUT_MS 600000UL
 
 // PID anti-windup integral clamp
 #define PID_INTEGRAL_LIMIT 300.0f

@@ -229,15 +229,24 @@ Print speed = 20mm/s
 ### Step 6：上傳與執行
 
 1. 將 `.gcode` 傳至 Arduino，或透過串列監控逐行發送
-2. 推薦使用 [Pronterface](https://github.com/kliment/Printrun/releases) 傳送指令
+2. 使用專案內的列印工具(需要 Python 3 與 `pyserial`):
+
+```bash
+python3 tools/printhost.py check part.gcode
+python3 tools/printhost.py print -p /dev/ttyUSB0 part.gcode --log temps.csv
+python3 tools/printhost.py send  -p /dev/ttyUSB0 G28 M114
+```
+
+列印中輸入 `p`/`r`/`q` 再按 Enter 可暫停/繼續/中止,Ctrl-C 立即急停。行程預設 40×40×40 mm,用 `--size` 修改。
+協定見 [PROTOCOL.md](PROTOCOL.md)。測試(需要 `g++`):`python3 -m unittest discover -s tools/tests`
 
 ```
 [切片軟體]
    ↓ 輸出 .gcode
-[上位機：Pronterface / 自製監控程式]
+[上位機：tools/printhost.py]
    ↓ 一行行透過 Serial 傳送
 [Arduino 韌體]
-   └── getGcodeInput()
+   └── pumpSerial()
          └── processGcode()
               ├── G1 → moveAxes()
               ├── M104 → 設定溫度
