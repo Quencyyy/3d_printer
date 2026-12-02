@@ -235,6 +235,16 @@ python3 tools/printhost.py print -p /dev/ttyUSB0 part.gcode --log temps.csv
 python3 tools/printhost.py send  -p /dev/ttyUSB0 G28 M114
 ```
 
+網頁介面(只需 Python 3 與 `pyserial`,不需要網路):
+
+```bash
+python3 tools/webhost.py              # 接印表機
+python3 tools/webhost.py --sim        # 用模擬韌體練習(需要 g++),連接埠選 sim
+```
+
+開啟啟動時顯示的網址(含存取代碼)。可上傳 G-code、開始/暫停/停止、看溫度曲線,並以 3D 或單層檢視已列印與未列印的路徑,也能在列印前拖曳「模擬進度」預覽。
+預設只有本機能連。加上 `--host 0.0.0.0` 後,其他電腦可以觀看、暫停與停止,但開始列印、加熱與手動指令仍限本機。遠端請透過 Tailscale 等私人網路,不要直接開放到網際網路。
+
 列印中輸入 `p`/`r`/`q` 再按 Enter 可暫停/繼續/中止,Ctrl-C 立即急停。行程預設 40×40×40 mm,用 `--size` 修改。
 協定見 [PROTOCOL.md](PROTOCOL.md)。測試(需要 `g++`):`python3 -m unittest discover -s tools/tests`
 

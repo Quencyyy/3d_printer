@@ -63,6 +63,8 @@ class Job:
         self._pos = dict.fromkeys("XYZE", 0.0)      # logical
         self._offset = dict.fromkeys("XYZ", 0.0)    # machine = logical + offset
         self._homed = set()
+        # (command index, x0, y0, z0, x1, y1, z1, extrudes) in machine coordinates
+        self.moves = []
         for number, raw in enumerate(text.splitlines(), 1):
             try:
                 self._line(raw)
@@ -122,6 +124,7 @@ class Job:
                 raise GcodeError("missing value")
             if args.get("F", 1) <= 0:
                 raise GcodeError("feedrate must be positive")
+            start = self._machine()
             for axis in "XYZ":
                 if axis in args:
                     self._pos[axis] = args[axis] + (0 if self._abs else self._pos[axis])
@@ -130,6 +133,10 @@ class Job:
                 delta = args["E"] - (self._pos["E"] if self._abs_e else 0)
                 self._pos["E"] += delta
                 self.extruded += delta
+            end = self._machine()
+            if end != start:
+                self.moves.append((len(self.commands),) + start + end +
+                                  (args.get("E") is not None and delta > 0,))
         elif cmd == "G90":
             self._abs = True
         elif cmd == "G91":
@@ -156,6 +163,9 @@ class Job:
             if not 0 <= temp <= 280:
                 raise GcodeError("temperature outside 0-280")
             self.max_temp = max(self.max_temp, temp)
+
+    def _machine(self):
+        return tuple(round(self._pos[a] + self._offset[a], 3) for a in "XYZ")
 
     def _bounds(self, axis):
         if axis not in self._homed:
