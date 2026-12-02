@@ -325,6 +325,15 @@ class Printing(Base):
         self.assertTrue(p.abort())
         self.assertEqual(self.port.report()["pwm"], 0)
 
+    def test_recover_from_halt_with_the_tool(self):
+        p = self.start()
+        self.assertTrue(p.abort())
+        q = ph.Printer(self.port, on_message=self.messages.append)
+        q.connect()
+        q.send("M999")
+        q.send("G1 X1 F1200")
+        self.assertEqual(self.port.report()["halted"], 0)
+
     def test_reconnect_after_host_crash(self):
         p = self.start()
         p.send("G90")

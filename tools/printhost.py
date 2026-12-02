@@ -19,6 +19,8 @@ MAX_LINE = 62           # the AVR receive buffer holds 63 bytes
 # Slicer commands with no hardware or feature behind them here: safe to leave out
 DROP = {"G21", "G29", "G80", "M17", "M106", "M107", "M115", "M140", "M190", "M201", "M203",
         "M204", "M205", "M413", "M486", "M572", "M593", "M862", "M900"}
+# Accepted by the firmware while halted
+HALT_OK = {"M84", "M105", "M110", "M114", "M115", "M155", "M999"}
 # Handled by this program instead of the firmware
 HOST = {"M1", "M73", "M117", "M118", "M600", "M601"}
 HINTS = {"G2": "turn off arc fitting in the slicer", "G3": "turn off arc fitting in the slicer",
@@ -309,8 +311,8 @@ class Printer:
                     continue
                 status = self._status(line)
                 if status:
-                    if status[0] == "halted":
-                        raise PrinterError("printer is halted")
+                    if status[0] == "halted" and command.split()[0] not in HALT_OK:
+                        raise PrinterError("printer is halted (M999 to continue)")
                     # Idle although our line should be running: line or ok was lost
                     if status[0] == "idle" and time.monotonic() - sent > 0.3:
                         idle += 1
