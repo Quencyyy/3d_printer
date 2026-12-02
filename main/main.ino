@@ -442,15 +442,6 @@ void runGcodeTask() {
     processGcode();
 }
 
-void runMotorHoldTask() {
-    if (!printer.motorsEnabled) return;
-    unsigned long now = millis();
-    if (now - printer.lastMoveTime >= MOTOR_HOLD_IDLE_MS) {
-        digitalWrite(motorEnablePin, HIGH);
-        printer.motorsEnabled = false;
-    }
-}
-
 void setup() {
     MCUSR = 0;
     wdt_disable();

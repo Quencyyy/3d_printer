@@ -42,9 +42,6 @@ void resetPrinterState() {
     printer.dwellUntil = 0;
 
     printer.nextX = printer.nextY = printer.nextZ = printer.nextE = 0.0f;
-    printer.hasNextMove = false;
-    printer.remainingStepsX = printer.remainingStepsY = printer.remainingStepsZ = printer.remainingStepsE = 0;
-    printer.signX = printer.signY = printer.signZ = printer.signE = 1;
 
     printer.currentCmd[0] = '\0';
 }

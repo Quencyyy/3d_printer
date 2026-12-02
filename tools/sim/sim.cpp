@@ -49,8 +49,8 @@ static void report() {
     FILE* f = fopen(tmp.c_str(), "w");
     if (!f) return;
     fprintf(f, "{\"pos\":[%ld,%ld,%ld,%ld],\"pulses\":[%ld,%ld,%ld,%ld],\"pwm\":%d,\"hot\":%.1f,"
-               "\"halted\":%d,\"set\":%.1f}\n", pos[0], pos[1], pos[2], pos[3], pulses[0], pulses[1],
-               pulses[2], pulses[3], pwm, hot, printer.halted, printer.setTemp);
+               "\"halted\":%d,\"set\":%.1f,\"motors\":%d,\"us\":%llu}\n", pos[0], pos[1], pos[2], pos[3], pulses[0], pulses[1],
+               pulses[2], pulses[3], pwm, hot, printer.halted, printer.setTemp, pins[8] == LOW, us);
     fclose(f);
     rename(tmp.c_str(), reportPath);
 }
@@ -66,6 +66,7 @@ static void advance(unsigned long long d) {
     double ahead = (us - 1000000) / 1e6 / speed - (realNow() - realStart);
     if (ahead > 0.002) { usleep(ahead * 1e6); report(); }
 }
+unsigned long micros() { advance(4); return us; }
 unsigned long millis() { return us / 1000; }
 void delay(unsigned long ms) { advance(ms * 1000ull); }
 void delayMicroseconds(unsigned int d) { advance(d); }
@@ -112,5 +113,6 @@ int main(int, char** argv) {
         pumpSerial();
         if (millis() - last >= TEMP_TASK_INTERVAL_MS) { last = millis(); runTemperatureTask(); }
         if (millis() % 5 == 0) processGcode();
+        runMotorHoldTask();
     }
 }

@@ -48,12 +48,22 @@
 #define GCODE_TASK_INTERVAL_MS 5UL
 #define DISPLAY_TASK_INTERVAL_MS 100UL
 
-// Keep stepper drivers enabled for a short idle window to prevent Z drop,
-// then release automatically to reduce heat.
-#define MOTOR_HOLD_IDLE_MS 3000UL
+// Motors stay on while heating, paused or dwelling; released after this idle time
+#define MOTOR_HOLD_IDLE_MS 120000UL
+
+// Motion limits, mm/s and mm/s^2. Conservative until measured on the machine.
+#define MAX_SPEED_X 40.0f
+#define MAX_SPEED_Y 40.0f
+#define MAX_SPEED_Z 20.0f
+#define MAX_SPEED_E 25.0f
+#define START_SPEED_MM_S 10.0f
+#define ACCEL_MM_S2 400.0f
+
+// Homing: fast touch, back off, slow touch
+#define HOMING_FAST_MM_S 15.0f
+#define HOMING_SLOW_MM_S 3.0f
+#define HOMING_MAX_TRAVEL_MM 60.0f
+#define HOMING_BACKOFF_MM 5.0f
 
 // Step pulse timing (microseconds)
 #define STEP_PULSE_HIGH_US 10UL
-#define STEP_PULSE_GAP_MIN_US 20UL
-#define HOMING_STEP_PULSE_HIGH_US 10UL
-#define HOMING_STEP_GAP_US 400UL

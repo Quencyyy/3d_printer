@@ -333,6 +333,83 @@ class Printing(Base):
         self.assertEqual(q.send("M114"), ["X:0.00 Y:0.00 Z:0.00 E:0.00"])
 
 
+class Motion(Base):
+    def hot(self):
+        p = self.start(60)
+        p.send("M109 S200")
+        self.base = self.port.report()["pos"][3]
+        return p
+
+    def extrude(self, p, commands):
+        for c in commands:
+            p.send(c)
+        return self.port.report()["pos"][3] - self.base
+
+    def test_short_segments_do_not_lose_filament(self):
+        for mode in ("M82", "M83"):
+            p = self.hot()
+            p.send(mode)
+            p.send("G92 X0 E0")
+            e = [0.015, 0.033, 0.008]
+            total, cmds = 0.0, []
+            for i in range(300):
+                total += e[i % 3]
+                value = total if mode == "M82" else e[i % 3]
+                cmds.append(f"G1 X{(i % 2) * 0.4:.3f} E{value:.5f} F2400")
+            self.assertLessEqual(abs(self.extrude(p, cmds) - total * 25), 1, mode)
+
+    def test_flow_multiplier_absolute(self):
+        p = self.hot()
+        got = self.extrude(p, ["G92 E0", "M221 S50"] + [f"G1 E{i + 1} F1200" for i in range(20)])
+        self.assertLessEqual(abs(got - 250), 1)
+        self.assertIn("E:20.00", p.send("M114")[0])
+
+    def test_xy_does_not_drift(self):
+        p = self.start(60)
+        for i in range(150):
+            p.send(f"G1 X{0.333 * (i + 1):.3f} Y{0.017 * (i + 1):.3f} F2400")
+        p.send("G1 X0 Y0")
+        self.assertEqual(self.port.report()["pos"][:2], [100, 100])
+
+    def timed(self, p, cmd):
+        a = self.port.report()["us"]
+        t = time.monotonic()
+        p.send(cmd)
+        return time.monotonic() - t
+
+    def test_speed(self):
+        # real-time simulation: durations are those of the firmware
+        for cmd, want in (("G1 X20 F1200", 1.0), ("G1 X22 F60", 2.0), ("G1 X23.2 F30", 2.4),
+                          ("G1 X43.2 Y20 F1200", 1.41), ("G1 X83.2 F30000", 1.1)):
+            if cmd == "G1 X20 F1200":
+                p = self.start(1)
+                p.send("G92 X0 Y0")
+            self.assertAlmostEqual(self.timed(p, cmd), want, delta=0.12, msg=cmd)
+
+    def test_homing_touches_twice(self):
+        p = self.start()
+        p.send("G28 X")
+        r = self.port.report()
+        self.assertEqual(r["pos"][0], 0)
+        self.assertGreater(r["pulses"][0], 100)
+        p.send("G28 X")     # already on the endstop: must release and touch again
+        self.assertGreater(self.port.report()["pulses"][0], r["pulses"][0])
+
+    def test_motors_hold_while_heating_then_release(self):
+        p = self.start(100)
+        p.send("G28")
+        p.send("M104 S60")
+        p.send("G4 S1")
+        time.sleep(2)       # 200 s virtual
+        self.assertEqual(self.port.report()["motors"], 1)
+        p.send("M104 S0")
+        time.sleep(1.6)
+        self.assertEqual(self.port.report()["motors"], 0)
+
+    def test_single_m73_is_ignored(self):
+        self.assertEqual(ph.Job("M73 P0\nG28").commands[0], "@progress P0")
+
+
 class Files(unittest.TestCase):
     def job(self, text):
         return ph.Job(text)

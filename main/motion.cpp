@@ -2,292 +2,222 @@
 #include "pins.h"
 #include "state.h"
 #include "gcode.h"
-#include <Arduino.h>
 #include "config.h"
+#include <Arduino.h>
+#include <math.h>
 
-// Access button handling from main program
 extern void checkButton();
 extern void runTemperatureTask();
-extern bool useRelativeE;
 extern int displayMode;
 extern void updateLCD();
 
+static const int stepPins[4] = {stepPinX, stepPinY, stepPinZ, stepPinE};
+static const int dirPins[4] = {dirPinX, dirPinY, dirPinZ, dirPinE};
+// Fraction of a step still owed to each axis. Without it every short segment
+// would be rounded on its own and the error would add up over the print.
+static float residual[4] = {0, 0, 0, 0};
+static unsigned long lastPoll = 0;
 
-// Calculate step count and apply extrusion limits
-static long calculateSteps(char axis, float currentPos, float &distance, float spm) {
-    if (axis == 'E' && distance > 0) {
-        extern float eMaxPositionMM;
-        if (currentPos + distance > eMaxPositionMM) {
-            distance = eMaxPositionMM - currentPos;
-            if (distance <= 0) return 0;
-        }
-    }
-    return lroundf(fabsf(distance * spm));
-}
-
-// Set motor direction based on travel distance
-static void setMotorDirection(int dirPin, float distance) {
-    int dir = (distance >= 0.0f) ? HIGH : LOW;
-    digitalWrite(dirPin, dir);
-}
-
-// Simple acceleration control
-static void moveWithAccel(int stepPin, long steps, long minDelay) {
-    const int ACCEL_STEPS = 50;
-    long startDelay = minDelay * 2;  // start slower then ramp up
-    int rampSteps = min(steps / 2, (long)ACCEL_STEPS);
-    long delayDelta = rampSteps > 0 ? (startDelay - minDelay) / rampSteps : 0;
-    long currentDelay = startDelay;
-
-    unsigned long lastPoll = millis();
-    for (long i = 0; i < steps; i++) {
-        digitalWrite(stepPin, HIGH);
-        delayMicroseconds(STEP_PULSE_HIGH_US);
-        digitalWrite(stepPin, LOW);
-
-        unsigned long now = millis();
-        if (now - lastPoll >= 50) {
-            lastPoll = now;
-            checkButton();
-            runTemperatureTask();
-            if (printer.halted) return;
-            if (displayMode == 1) updateLCD();
-        }
-
-        delayMicroseconds(currentDelay);
-
-        if (rampSteps > 0) {
-            if (i < rampSteps) {
-                // acceleration zone
-                currentDelay = max(minDelay, currentDelay - delayDelta);
-            } else if (i >= steps - rampSteps) {
-                // deceleration zone
-                currentDelay = min(startDelay, currentDelay + delayDelta);
-            }
-        }
+static float stepsPerMM(uint8_t axis) {
+    switch (axis) {
+        case 0: return stepsPerMM_X;
+        case 1: return stepsPerMM_Y;
+        case 2: return stepsPerMM_Z;
+        default: return stepsPerMM_E;
     }
 }
 
-void moveAxis(int stepPin, int dirPin, float& pos, float target, int feedrate, char axis) {
-    float distance;
-    if (axis == 'E' && useRelativeE) {
-        distance = target;
-    } else {
-        distance = useAbsoluteXYZ ? target - pos : target;
-    }
-
-    float spm = stepsPerMM_X;
-    if (axis == 'Y') spm = stepsPerMM_Y;
-    else if (axis == 'Z') spm = stepsPerMM_Z;
-    else if (axis == 'E') spm = stepsPerMM_E;
-
-    long steps = calculateSteps(axis, pos, distance, spm);
-#ifdef SIMULATE_EXTRUDER
-    if (axis == 'E') {
-        pos += distance; // update without physical movement
-        return;
-    }
-#endif
-    if (steps == 0) {
-        pos += distance; // update by actual movement (likely zero)
-        return;
-    }
-
+static void enableMotors() {
     digitalWrite(motorEnablePin, LOW);
     printer.motorsEnabled = true;
-    setMotorDirection(dirPin, distance);
-
-    long stepPeriod = (long)(60000000.0 / (feedrate * spm));
-    // account for pulse high time so resulting period matches commanded F
-    long minDelay = max((long)STEP_PULSE_GAP_MIN_US, stepPeriod - (long)STEP_PULSE_HIGH_US);
-
-    moveWithAccel(stepPin, steps, minDelay);
-
-    // Update position once using final travel distance
-    pos += distance;
     printer.lastMoveTime = millis();
 }
 
-bool homeAxis(int stepPin, int dirPin, int endstopPin, const char* label, unsigned long timeoutMs) {
-    digitalWrite(motorEnablePin, LOW);
-    printer.motorsEnabled = true;
-    digitalWrite(dirPin, LOW);
-    unsigned long start = millis();
-    unsigned long lastPoll = millis();
-    while (digitalRead(endstopPin) == HIGH) {
-        unsigned long now = millis();
-        if ((long)(now - start) >= (long)timeoutMs) {
-            digitalWrite(motorEnablePin, HIGH);
-            printer.motorsEnabled = false;
-            Serial.print(F("echo:"));
-            Serial.print(label);
-            Serial.println(F(" Homing timeout"));
-            return false;
-        }
-        digitalWrite(stepPin, HIGH);
-        delayMicroseconds(HOMING_STEP_PULSE_HIGH_US);
-        digitalWrite(stepPin, LOW);
-        delayMicroseconds(HOMING_STEP_GAP_US);
-
-        if (now - lastPoll >= 20) {
-            lastPoll = now;
-            checkButton();
-            runTemperatureTask();
-            if (printer.paused || printer.halted) {
-                digitalWrite(motorEnablePin, HIGH);
-                printer.motorsEnabled = false;
-                Serial.print(F("echo:"));
-                Serial.print(label);
-                Serial.println(F(" Homing aborted"));
-                return false;
-            }
-        }
+void runMotorHoldTask() {
+    if (!printer.motorsEnabled) return;
+    unsigned long now = millis();
+    // Releasing the motors loses the position: hold them while a job is alive
+    if (printer.setTemp > 0.0f || printer.waitingForHeat || printer.dwellActive || printer.paused) {
+        printer.lastMoveTime = now;
+        return;
     }
-    printer.lastMoveTime = millis();
+    if (now - printer.lastMoveTime >= MOTOR_HOLD_IDLE_MS) {
+        digitalWrite(motorEnablePin, HIGH);
+        printer.motorsEnabled = false;
+    }
+}
+
+// Keeps heater, button and serial alive. Returns false when the move must stop.
+static bool service() {
+    unsigned long now = millis();
+    if (now - lastPoll >= 20) {
+        lastPoll = now;
+        checkButton();
+        runTemperatureTask();
+        if (displayMode == 1) updateLCD();
+    }
+    return !printer.halted;
+}
+
+// Waits for the next step time. Absolute deadlines keep the commanded speed
+// regardless of how long the code between two steps takes.
+static bool waitStep(unsigned long& next, unsigned long period) {
+    next += period;
+    do {
+        if (!service()) return false;
+    } while ((long)(micros() - next) < 0);
+    // Too late: continue from now instead of rushing to catch up
+    unsigned long now = micros();
+    if ((long)(now - next) > (long)(period / 2)) next = now;
     return true;
 }
 
-// Accelerated multi-axis movement using Bresenham/DDA
-static void moveWithAccelSync(long stepsX, long stepsY, long stepsZ, long stepsE,
-                              long maxSteps, long minDelay) {
-    const int ACCEL_STEPS = 50;
-    long startDelay = minDelay * 2;
-    int rampSteps = min(maxSteps / 2, (long)ACCEL_STEPS);
-    long delayDelta = rampSteps > 0 ? (startDelay - minDelay) / rampSteps : 0;
-    long currentDelay = startDelay;
-
-    long errX = maxSteps / 2;
-    long errY = maxSteps / 2;
-    long errZ = maxSteps / 2;
-    long errE = maxSteps / 2;
-
-    unsigned long lastPoll = millis();
-    for (long i = 0; i < maxSteps; i++) {
-        bool doX = false, doY = false, doZ = false, doE = false;
-        if (stepsX) { errX -= stepsX; if (errX < 0) { errX += maxSteps; doX = true; } }
-        if (stepsY) { errY -= stepsY; if (errY < 0) { errY += maxSteps; doY = true; } }
-        if (stepsZ) { errZ -= stepsZ; if (errZ < 0) { errZ += maxSteps; doZ = true; } }
-        if (stepsE) { errE -= stepsE; if (errE < 0) { errE += maxSteps; doE = true; } }
-
-        if (doX) digitalWrite(stepPinX, HIGH);
-        if (doY) digitalWrite(stepPinY, HIGH);
-        if (doZ) digitalWrite(stepPinZ, HIGH);
-#ifndef SIMULATE_EXTRUDER
-        if (doE) digitalWrite(stepPinE, HIGH);
-#endif
-    if (doX || doY || doZ || doE) delayMicroseconds(STEP_PULSE_HIGH_US);
-        if (doX) { digitalWrite(stepPinX, LOW); if (printer.remainingStepsX > 0) printer.remainingStepsX--; }
-        if (doY) { digitalWrite(stepPinY, LOW); if (printer.remainingStepsY > 0) printer.remainingStepsY--; }
-        if (doZ) { digitalWrite(stepPinZ, LOW); if (printer.remainingStepsZ > 0) printer.remainingStepsZ--; }
-#ifndef SIMULATE_EXTRUDER
-        if (doE) { digitalWrite(stepPinE, LOW); if (printer.remainingStepsE > 0) printer.remainingStepsE--; }
-#else
-        if (doE && printer.remainingStepsE > 0) printer.remainingStepsE--;
-#endif
-
-        unsigned long now = millis();
-        if (now - lastPoll >= 50) {
-            lastPoll = now;
-            checkButton();
-            runTemperatureTask();
-            if (printer.halted) return;
-            if (displayMode == 1) updateLCD();
-        }
-
-        delayMicroseconds(currentDelay);
-
-        if (rampSteps > 0) {
-            if (i < rampSteps) {
-                currentDelay = max(minDelay, currentDelay - delayDelta);
-            } else if (i >= maxSteps - rampSteps) {
-                currentDelay = min(startDelay, currentDelay + delayDelta);
-            }
-        }
-    }
+static void setDir(uint8_t axis, bool positive) {
+    digitalWrite(dirPins[axis], positive ? HIGH : LOW);
 }
+
+static void pulse(uint8_t axis) {
+    digitalWrite(stepPins[axis], HIGH);
+    delayMicroseconds(STEP_PULSE_HIGH_US);
+    digitalWrite(stepPins[axis], LOW);
+}
+
+// ----- Homing -----
+
+static bool endstopHit(int pin) {
+    return digitalRead(pin) == LOW && digitalRead(pin) == LOW;
+}
+
+// Steps until the endstop reads 'wanted' or the travel is used up.
+static bool seek(uint8_t axis, int pin, bool positive, bool wanted, float mm, float speed,
+                 unsigned long start, unsigned long timeoutMs) {
+    long maxSteps = lroundf(mm * stepsPerMM(axis));
+    unsigned long period = (unsigned long)(1000000.0f / (speed * stepsPerMM(axis)));
+    setDir(axis, positive);
+    unsigned long next = micros();
+    for (long i = 0; endstopHit(pin) != wanted; i++) {
+        if (i >= maxSteps || millis() - start >= timeoutMs || printer.paused) return false;
+        pulse(axis);
+        if (!waitStep(next, period)) return false;
+    }
+    return true;
+}
+
+bool homeAxis(uint8_t axis, int endstopPin, unsigned long timeoutMs) {
+    enableMotors();
+    unsigned long start = millis();
+    // Fast approach, back off until released, then touch again slowly
+    bool ok = seek(axis, endstopPin, false, true, HOMING_MAX_TRAVEL_MM, HOMING_FAST_MM_S, start, timeoutMs) &&
+              seek(axis, endstopPin, true, false, HOMING_BACKOFF_MM, HOMING_SLOW_MM_S, start, timeoutMs) &&
+              seek(axis, endstopPin, false, true, HOMING_BACKOFF_MM, HOMING_SLOW_MM_S, start, timeoutMs);
+    residual[axis] = 0;
+    printer.lastMoveTime = millis();
+    return ok;
+}
+
+// ----- Moves -----
 
 void moveAxes(float targetX, float targetY, float targetZ, float targetE, int feedrate) {
-    float distX = useAbsoluteXYZ ? targetX - printer.posX : targetX;
-    float distY = useAbsoluteXYZ ? targetY - printer.posY : targetY;
-    float distZ = useAbsoluteXYZ ? targetZ - printer.posZ : targetZ;
-    float distE;
-    if (useRelativeE) {
-        distE = targetE;
-    } else {
-        distE = targetE - printer.posE;
+    float* pos[4] = {&printer.posX, &printer.posY, &printer.posZ, &printer.posE};
+    float target[4] = {targetX, targetY, targetZ, targetE};
+    float dist[4];
+    for (uint8_t i = 0; i < 4; i++) {
+        bool relative = (i == 3) ? useRelativeE : !useAbsoluteXYZ;
+        if (relative) target[i] += *pos[i];
+        dist[i] = target[i] - *pos[i];
     }
 
-    float spmX = stepsPerMM_X;
-    float spmY = stepsPerMM_Y;
-    float spmZ = stepsPerMM_Z;
-    float spmE = stepsPerMM_E;
+    if (dist[3] != 0 && !printer.isExtrusionStartSynced) {
+        printer.extrusionStartMM = printer.posE;
+        printer.isExtrusionStartSynced = true;
+    }
 
-    long stepsX = calculateSteps('X', printer.posX, distX, spmX);
-    long stepsY = calculateSteps('Y', printer.posY, distY, spmY);
-    long stepsZ = calculateSteps('Z', printer.posZ, distZ, spmZ);
-    long stepsE = calculateSteps('E', printer.posE, distE, spmE);
+    // Flow scaling changes the steps only; posE stays what the file asked for
+    float stepDist[4] = {dist[0], dist[1], dist[2], dist[3] * flowrateMultiplier};
 #ifndef SIMULATE_EXTRUDER
     static bool coldWarned = false;
-    if (stepsE > 0 && printer.currentTemp < MIN_EXTRUDE_TEMP_C) {
-        // posE still advances so the skipped length is not extruded later
-        if (!coldWarned) Serial.println(F("echo:cold extrusion prevented"));
-        coldWarned = true;
-        stepsE = 0;
-    } else if (stepsE > 0) {
-        coldWarned = false;
+    if (dist[3] != 0) {
+        if (printer.currentTemp < MIN_EXTRUDE_TEMP_C) {
+            if (!coldWarned) Serial.println(F("echo:cold extrusion prevented"));
+            coldWarned = true;
+            stepDist[3] = 0;
+        } else {
+            coldWarned = false;
+        }
     }
+#else
+    stepDist[3] = 0;
 #endif
 
-    long maxSteps = max(max(stepsX, stepsY), max(stepsZ, stepsE));
-    if (maxSteps == 0) {
-        printer.posX += distX;
-        printer.posY += distY;
-        printer.posZ += distZ;
-        printer.posE += distE;
-        return;
+    long steps[4];
+    long maxSteps = 0;
+    for (uint8_t i = 0; i < 4; i++) {
+        float exact = stepDist[i] * stepsPerMM(i) + residual[i];
+        long n = lroundf(exact);
+        residual[i] = exact - n;
+        if (n != 0) setDir(i, n > 0);
+        steps[i] = n < 0 ? -n : n;
+        if (steps[i] > maxSteps) maxSteps = steps[i];
     }
 
-    if (distE != 0) {
-        if (!printer.isExtrusionStartSynced) {
-            printer.extrusionStartMM = printer.posE;
-            printer.isExtrusionStartSynced = true;
+    float length = sqrtf(dist[0] * dist[0] + dist[1] * dist[1] + dist[2] * dist[2]);
+    if (length < 0.0001f) length = fabsf(stepDist[3]);
+
+    if (maxSteps > 0) {
+        // A step may be due only because of earlier residuals
+        if (length < 0.0001f) length = 0.0001f;
+        float speed = feedrate / 60.0f;
+        static const float maxSpeed[4] = {MAX_SPEED_X, MAX_SPEED_Y, MAX_SPEED_Z, MAX_SPEED_E};
+        for (uint8_t i = 0; i < 4; i++) {
+            float part = fabsf(stepDist[i]) / length;
+            if (part * speed > maxSpeed[i]) speed = maxSpeed[i] / part;
+        }
+        // Everything below is in steps of the dominant axis. The rate is also
+        // capped for tiny moves whose step comes from a residual.
+        float perMM = maxSteps / length;
+        float cruise = speed * perMM;
+        float cap = 0;
+        for (uint8_t i = 0; i < 4; i++)
+            if (steps[i] == maxSteps) cap = maxSpeed[i] * stepsPerMM(i);
+        if (cruise > cap) cruise = cap;
+        float v0 = min(cruise, START_SPEED_MM_S * perMM);
+        float accel2 = 2.0f * ACCEL_MM_S2 * perMM;
+        long ramp = 0;
+        if (cruise > v0) ramp = (long)min((cruise * cruise - v0 * v0) / accel2, maxSteps / 2.0f);
+
+        enableMotors();
+        long err[4];
+        for (uint8_t i = 0; i < 4; i++) err[i] = maxSteps / 2;
+        unsigned long cruisePeriod = (unsigned long)(1000000.0f / cruise);
+        unsigned long next = micros();
+        for (long s = 0; s < maxSteps; s++) {
+            uint8_t mask = 0;
+            for (uint8_t i = 0; i < 4; i++) {
+                err[i] -= steps[i];
+                if (err[i] < 0) {
+                    err[i] += maxSteps;
+                    mask |= 1 << i;
+                    digitalWrite(stepPins[i], HIGH);
+                }
+            }
+            delayMicroseconds(STEP_PULSE_HIGH_US);
+            for (uint8_t i = 0; i < 4; i++)
+                if (mask & (1 << i)) digitalWrite(stepPins[i], LOW);
+
+            long edge = min(s, maxSteps - 1 - s); // distance to the nearer end
+            unsigned long period = cruisePeriod;
+            if (edge < ramp) period = (unsigned long)(1000000.0f / sqrtf(v0 * v0 + accel2 * edge));
+            if (!waitStep(next, period)) return;
         }
     }
 
-    digitalWrite(motorEnablePin, LOW);
-    printer.motorsEnabled = true;
-    setMotorDirection(dirPinX, distX);
-    setMotorDirection(dirPinY, distY);
-    setMotorDirection(dirPinZ, distZ);
-#ifndef SIMULATE_EXTRUDER
-    setMotorDirection(dirPinE, distE);
-#endif
-
-    float spmLongest = spmX;
-    if (stepsY >= stepsX && stepsY >= stepsZ && stepsY >= stepsE) spmLongest = spmY;
-    else if (stepsZ >= stepsX && stepsZ >= stepsY && stepsZ >= stepsE) spmLongest = spmZ;
-    else if (stepsE >= stepsX && stepsE >= stepsY && stepsE >= stepsZ) spmLongest = spmE;
-
-    long stepPeriod = (long)(60000000.0 / (feedrate * spmLongest));
-    long minDelay = max((long)STEP_PULSE_GAP_MIN_US, stepPeriod - (long)STEP_PULSE_HIGH_US);
-
-    moveWithAccelSync(stepsX, stepsY, stepsZ, stepsE, maxSteps, minDelay);
-
-    printer.posX += distX;
-    printer.posY += distY;
-    printer.posZ += distZ;
-    printer.posE += distE;
-
+    uint8_t shown = 0;
+    for (uint8_t i = 0; i < 4; i++) {
+        *pos[i] = target[i];
+        if (fabsf(dist[i]) > fabsf(dist[shown])) shown = i;
+    }
     updateProgress();
-
-    char axis = 'X';
-    float disp = distX;
-    float absDist = fabsf(distX);
-    if (fabsf(distY) > absDist) { axis='Y'; absDist=fabsf(distY); disp = distY; }
-    if (fabsf(distZ) > absDist) { axis='Z'; absDist=fabsf(distZ); disp = distZ; }
-    if (fabsf(distE) > absDist) { axis='E'; absDist=fabsf(distE); disp = distE; }
-    printer.movingAxis = axis;
-    printer.movingDir = (disp >= 0) ? 1 : -1;
+    printer.movingAxis = "XYZE"[shown];
+    printer.movingDir = dist[shown] >= 0 ? 1 : -1;
     printer.lastMoveTime = millis();
 }
-

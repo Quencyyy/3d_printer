@@ -22,6 +22,7 @@ struct __FlashStringHelper;
 #define F(s) ((const __FlashStringHelper*)(s))
 typedef uint8_t byte;
 unsigned long millis();
+unsigned long micros();
 void delay(unsigned long ms);
 void delayMicroseconds(unsigned int us);
 inline void pinMode(int, int) {}

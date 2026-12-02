@@ -245,17 +245,15 @@ static void handleMove(const char* g, bool allowExtrude) {
         if (!hy) ty = printer.posY;
         if (!hz) tz = printer.posZ;
     }
-    float distE = 0;
-    if (he) distE = (useRelativeE ? te : te - printer.posE) * flowrateMultiplier;
-    float targetE = useRelativeE ? distE : printer.posE + distE;
+    if (!he) te = useRelativeE ? 0.0f : printer.posE;
 
     printer.nextX = tx;
     printer.nextY = ty;
     printer.nextZ = tz;
-    printer.nextE = targetE;
+    printer.nextE = te;
 
     float rate = constrain(currentFeedrate * feedrateMultiplier, 1.0f, 30000.0f);
-    moveAxes(tx, ty, tz, targetE, (int)rate);
+    moveAxes(tx, ty, tz, te, (int)rate);
 }
 
 static void echoLine(const __FlashStringHelper* msg, const char* g) {
@@ -264,8 +262,8 @@ static void echoLine(const __FlashStringHelper* msg, const char* g) {
     Serial.println(g);
 }
 
-static bool homeOne(int stepPin, int dirPin, int endstop, const char* label, float& pos) {
-    if (!homeAxis(stepPin, dirPin, endstop, label, HOMING_TIMEOUT_MS)) {
+static bool homeOne(uint8_t axis, int endstop, const char* label, float& pos) {
+    if (!homeAxis(axis, endstop, HOMING_TIMEOUT_MS)) {
         if (!printer.halted) haltPrinter(F("HOMING_FAILED"));
         return false;
     }
@@ -278,9 +276,9 @@ static void handleHome(const char* g) {
     bool hx = hasParam(g, 'X'), hy = hasParam(g, 'Y'), hz = hasParam(g, 'Z');
     if (!hx && !hy && !hz) hx = hy = hz = true;
     // Stop at the first failure so a lost X never drives Z into the bed
-    if (hx && !homeOne(stepPinX, dirPinX, endstopX, "X", printer.posX)) return;
-    if (hy && !homeOne(stepPinY, dirPinY, endstopY, "Y", printer.posY)) return;
-    if (hz) homeOne(stepPinZ, dirPinZ, endstopZ, "Z", printer.posZ);
+    if (hx && !homeOne(0, endstopX, "X", printer.posX)) return;
+    if (hy && !homeOne(1, endstopY, "Y", printer.posY)) return;
+    if (hz) homeOne(2, endstopZ, "Z", printer.posZ);
 }
 
 static void setSteps(const char* g, char axis, float& spm) {

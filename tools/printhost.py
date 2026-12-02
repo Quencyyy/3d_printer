@@ -375,6 +375,8 @@ def print_job(printer, job, console=None, progress=True):
     start = shown = time.monotonic()
     total = len(job.commands)
     percent = None
+    # A single M73 (often just "P0" in a start block) is not a usable progress
+    use_m73 = sum(c.startswith("@progress") for c in job.commands) > 2
     if console:
         printer.on_poll = console.poll
     for i, command in enumerate(job.commands):
@@ -399,7 +401,7 @@ def print_job(printer, job, console=None, progress=True):
         now = time.monotonic()
         if progress and now - shown >= 2:
             shown = now
-            done = 100 * (i + 1) / total if percent is None else percent
+            done = 100 * (i + 1) / total if percent is None or not use_m73 else percent
             print(f"{done:5.1f}%  {i + 1}/{total}  "
                   f"T {printer.temp}/{printer.target}  resends {printer.resends}", flush=True)
     return time.monotonic() - start

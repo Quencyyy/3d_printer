@@ -41,9 +41,6 @@ struct PrinterState {
 
     // Upcoming and remaining move tracking
     float nextX, nextY, nextZ, nextE; // next target or relative move
-    bool hasNextMove;
-    long remainingStepsX, remainingStepsY, remainingStepsZ, remainingStepsE; // remaining steps during move
-    int signX, signY, signZ, signE; // direction of current move
 
     // Last processed command for LCD serial monitor
     char currentCmd[33];
