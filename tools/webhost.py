@@ -27,11 +27,12 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import printhost as ph  # noqa: E402
+import slicing  # noqa: E402
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 MAX_UPLOAD = 30 * 1024 * 1024
 LOCAL_ONLY = {"/api/connect", "/api/disconnect", "/api/upload", "/api/start",
-              "/api/resume", "/api/send"}
+              "/api/resume", "/api/send", "/api/slice"}
 ANYONE = {"/api/pause", "/api/abort"}
 
 
@@ -59,6 +60,7 @@ class PrinterService:
             "temp": None, "target": None, "firmware": "",
             "job": None, "line": 0, "total": 0, "percent": 0.0, "message": "",
             "printing": False, "paused": False, "started": None, "resends": 0,
+            "slicing": False,
             "temps": [], "log": [],
         }
         self.temps = collections.deque(maxlen=900)
@@ -108,6 +110,31 @@ class PrinterService:
                          "moves": len(moves), "filament": round(job.extruded, 1),
                          "max_temp": job.max_temp, "warnings": job.warnings},
                     line=0, total=len(job.commands), percent=0.0, message="", error="")
+
+    def slice(self, data, name, options, slicer):
+        """Slices in the background; the result replaces the loaded file."""
+        with self.lock:
+            if self.state["slicing"]:
+                raise ValueError("already slicing")
+            if self.state["printing"]:
+                raise ValueError("a print is running")
+            self.state["slicing"] = True
+        self.update(error="", message="")
+        self.add_log(f"slicing {name}")
+
+        def run():
+            try:
+                gcode, info = slicing.slice_model(data, name, options, self.size, slicer)
+                self.load_job(os.path.splitext(name)[0] + ".gcode", gcode)
+                with self.lock:
+                    self.state["job"]["estimate"] = info.get("estimate", "")
+                self.add_log("sliced" + (f", slicer estimate {info['estimate']}" if "estimate" in info else ""))
+            except (slicing.SliceError, ph.GcodeError, ValueError) as e:
+                self.update(error=f"slicing failed: {e}")
+                self.add_log(f"slicing failed: {e}")
+            finally:
+                self.update(slicing=False)
+        threading.Thread(target=run, daemon=True).start()
 
     def pause(self):
         if self.state["printing"]:
@@ -161,8 +188,12 @@ class PrinterService:
             with self.lock:
                 if not self.temps or time.time() - self.temps[-1][0] >= 1:
                     self.temps.append([round(time.time(), 1), p.temp, p.target])
-        self.update(temp=p.temp, target=p.target, resends=p.resends,
-                    status="halted" if p.state == "halted" else self.state["status"])
+        status = self.state["status"]
+        if p.state == "halted":
+            status = "halted"
+        elif status == "halted" and p.state:
+            status = "idle"     # the firmware reports it is running again (M999)
+        self.update(temp=p.temp, target=p.target, resends=p.resends, status=status)
         if self.abort_requested:
             raise Stop()
 
@@ -352,6 +383,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.sim:
                 ports.insert(0, {"device": "sim", "description": "simulated firmware"})
             return self._send(200, ports)
+        if url.path == "/api/slice-options":
+            return self._send(200, {"available": self.server.slicer is not None,
+                                    "types": slicing.MODEL_TYPES,
+                                    "choices": slicing.choices_for_page()})
         if url.path == "/api/events":
             return self._events()
         self._send(404, {"error": "not found"})
@@ -393,6 +428,18 @@ class Handler(BaseHTTPRequestHandler):
                 name = (parse_qs(url.query).get("name") or ["upload.gcode"])[0][:120]
                 s.load_job(name, body.decode("utf-8", "replace"))
                 return self._send(200, {"ok": True})
+            if url.path == "/api/slice":
+                if self.server.slicer is None:
+                    raise ValueError("PrusaSlicer is not installed")
+                q = parse_qs(url.query)
+                name = (q.get("name") or ["model.stl"])[0][:120]
+                if os.path.splitext(name.lower())[1] not in slicing.MODEL_TYPES:
+                    raise ValueError("supported model files: " + ", ".join(slicing.MODEL_TYPES))
+                options = {k: q[k][0] for k in slicing.DEFAULTS if k in q}
+                options["fit"] = (q.get("fit") or ["0"])[0] == "1"
+                slicing.settings(options)      # reject unknown choices now
+                s.slice(body, name, options, self.server.slicer)
+                return self._send(202, {"ok": True})
             data = json.loads(body or b"{}")
             if url.path == "/api/connect":
                 s.submit("connect", str(data.get("port", "")))
@@ -417,13 +464,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("a print is running")
                 s.submit("send", command)
             return self._send(200, {"ok": True})
-        except (ValueError, ph.GcodeError) as e:
+        except (ValueError, ph.GcodeError, slicing.SliceError) as e:
             return self._send(HTTPStatus.BAD_REQUEST, {"error": str(e)})
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     sim = False
+    slicer = None
 
 
 def main(argv=None):
@@ -458,6 +506,9 @@ def main(argv=None):
               file=sys.stderr)
         return 2
     server.sim = args.sim
+    server.slicer = slicing.find_slicer()
+    print("slicer: " + (" ".join(server.slicer) if server.slicer else "not found, G-code upload only"),
+          flush=True)
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
     print(f"open http://{shown}:{server.server_address[1]}/?token={Handler.token}", flush=True)
     if args.host not in ("127.0.0.1", "localhost", "::1"):

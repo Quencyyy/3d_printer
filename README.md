@@ -243,6 +243,7 @@ python3 tools/webhost.py --sim        # 用模擬韌體練習(需要 g++),連接
 ```
 
 開啟啟動時顯示的網址(含存取代碼)。可上傳 G-code、開始/暫停/停止、看溫度曲線,並以 3D 或單層檢視已列印與未列印的路徑,也能在列印前拖曳「模擬進度」預覽。
+若安裝了 PrusaSlicer(Flatpak `com.prusa3d.PrusaSlicer` 或 PATH 上的 `prusa-slicer`),也能直接選 STL / 3MF / OBJ,以品質、強度、材料、支撐四個選項自動切片。機器設定在 `tools/slicer/machine.ini`,尚未經實機試印校正。
 預設只有本機能連。加上 `--host 0.0.0.0` 後,其他電腦可以觀看、暫停與停止,但開始列印、加熱與手動指令仍限本機。遠端請透過 Tailscale 等私人網路,不要直接開放到網際網路。
 
 列印中輸入 `p`/`r`/`q` 再按 Enter 可暫停/繼續/中止,Ctrl-C 立即急停。行程預設 40×40×40 mm,用 `--size` 修改。

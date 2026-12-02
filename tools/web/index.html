@@ -4,173 +4,378 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>印表機控制台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M8 22h16M11 22l2-10h6l2 10M14 12V8h4v4' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root {
-  --bg: #f4f5f7; --card: #ffffff; --text: #1d2330; --muted: #6b7280; --line: #e3e6eb;
-  --accent: #2563eb; --done: #f97316; --todo: #c7ccd4; --travel: #9aa3b0;
-  --ok: #15803d; --warn: #b45309; --bad: #dc2626; --chip: #eef1f5;
+  --bg: #f3f4f7; --panel: #ffffff; --panel-2: #f7f8fa; --text: #161b26; --muted: #667085; --faint: #98a2b3;
+  --line: #e4e7ec; --line-strong: #d0d5dd;
+  --accent: #2563eb; --accent-soft: #e8efff; --accent-text: #ffffff;
+  --done: #f97316; --done-soft: #fff1e6; --todo: #c5cad3; --travel: #98a2b3; --grid: #e9ecf1;
+  --ok: #12b76a; --ok-soft: #e7f8ef; --warn: #f79009; --warn-soft: #fef4e6; --bad: #e5484d; --bad-soft: #feecec;
+  --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+  --radius: 14px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #9aa3b0; --line: #2b3240;
-    --accent: #60a5fa; --done: #fb923c; --todo: #3a4252; --travel: #566072;
-    --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --chip: #242b36;
+    --bg: #0d1117; --panel: #161b22; --panel-2: #1c222b; --text: #e6edf3; --muted: #9aa4b2; --faint: #6b7584;
+    --line: #262d37; --line-strong: #333c48;
+    --accent: #4c8dff; --accent-soft: #172741; --accent-text: #ffffff;
+    --done: #ff8a3d; --done-soft: #2b1d12; --todo: #3a4350; --travel: #586273; --grid: #1f2630;
+    --ok: #3ccf8e; --ok-soft: #10261c; --warn: #fdb022; --warn-soft: #2b2110; --bad: #ff6369; --bad-soft: #2d1416;
+    --shadow: 0 1px 2px rgba(0,0,0,.4);
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text);
-  font: 14px/1.45 system-ui, -apple-system, "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
-header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; flex-wrap: wrap;
-  background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
-header h1 { font-size: 17px; margin: 0; }
-.pill { padding: 3px 10px; border-radius: 999px; background: var(--chip); font-weight: 600; font-size: 13px; }
-.pill.printing { color: var(--accent); } .pill.idle { color: var(--ok); }
-.pill.halted, .pill.disconnected { color: var(--bad); } .pill.paused { color: var(--warn); }
-.spacer { flex: 1; }
-.stop { background: var(--bad); color: #fff; border: 0; border-radius: 8px; padding: 9px 18px;
-  font-weight: 700; font-size: 15px; cursor: pointer; }
-.stop:disabled { opacity: .4; cursor: default; }
-main { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 16px; padding: 16px;
-  max-width: 1400px; margin: 0 auto; }
-@media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 12px 16px; } }
-.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
-.card h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); font-weight: 600; }
-.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.row + .row { margin-top: 8px; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: 14px/1.5 system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  -webkit-font-smoothing: antialiased; }
 button, select, input { font: inherit; color: inherit; }
-button.btn { background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
-button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.btn:disabled { opacity: .45; cursor: default; }
-select, input[type=text], input[type=number] { background: var(--bg); border: 1px solid var(--line);
-  border-radius: 8px; padding: 7px 9px; min-width: 0; }
-select { flex: 1; } input[type=text] { flex: 1; } input[type=number] { width: 80px; }
-.big { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.muted { color: var(--muted); } .small { font-size: 12px; }
-.bar { height: 10px; background: var(--chip); border-radius: 999px; overflow: hidden; margin: 8px 0; }
-.bar > div { height: 100%; background: var(--done); width: 0; transition: width .3s; }
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
-.stats div { background: var(--chip); border-radius: 8px; padding: 6px 8px; }
-.stats b { display: block; font-variant-numeric: tabular-nums; }
-pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
-#summary { background: var(--chip); border-radius: 8px; padding: 8px; font-size: 12px; margin-top: 8px; }
-#log { height: 180px; overflow: auto; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace;
-  background: var(--bg); border-radius: 8px; padding: 8px; margin-top: 8px; white-space: pre-wrap; }
-.error { color: var(--bad); font-weight: 600; margin-top: 6px; }
-canvas { display: block; width: 100%; touch-action: none; }
-#view { height: min(62vh, 620px); border-radius: 8px; background: var(--bg); cursor: grab; }
-#chart { height: 130px; }
-.tabs button { border: 0; background: none; padding: 6px 10px; border-radius: 8px; cursor: pointer; color: var(--muted); }
-.tabs button.on { background: var(--chip); color: var(--text); font-weight: 600; }
-.legend span { display: inline-flex; align-items: center; gap: 5px; margin-right: 12px; font-size: 12px; color: var(--muted); }
-.legend i { width: 14px; height: 4px; border-radius: 2px; display: inline-block; }
-input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
-.hidden { display: none !important; }
-.notice { background: var(--chip); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); } .faint { color: var(--faint); }
+.hidden, [hidden] { display: none !important; }
+
+/* ----- top bar ----- */
+.topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 14px;
+  padding: 10px 20px; background: color-mix(in srgb, var(--panel) 88%, transparent);
+  backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; white-space: nowrap; }
+.brand .logo { width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: #fff;
+  display: grid; place-items: center; }
+.chips { display: flex; gap: 8px; align-items: center; min-width: 0; overflow: hidden; flex: 1; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  background: var(--panel-2); border: 1px solid var(--line); font-size: 13px; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.chip.s-idle .dot { background: var(--ok); } .chip.s-printing .dot { background: var(--accent); animation: pulse 1.6s infinite; }
+.chip.s-paused .dot { background: var(--warn); } .chip.s-halted .dot, .chip.s-lost .dot { background: var(--bad); }
+.chip.s-connecting .dot { background: var(--warn); animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.chip.msg { color: var(--muted); max-width: 40ch; overflow: hidden; text-overflow: ellipsis; }
+.estop { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 10px; padding: 9px 16px;
+  background: var(--bad); color: #fff; font-weight: 700; letter-spacing: .02em; cursor: pointer;
+  box-shadow: 0 0 0 0 var(--bad); transition: transform .08s, box-shadow .2s; white-space: nowrap; }
+.estop:not(:disabled):hover { box-shadow: 0 0 0 4px var(--bad-soft); }
+.estop:not(:disabled):active { transform: scale(.97); }
+.estop:disabled { opacity: .35; cursor: default; }
+
+/* ----- layout ----- */
+.layout { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 18px; padding: 18px 20px 28px;
+  max-width: 1500px; margin: 0 auto; }
+.side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+@media (max-width: 960px) {
+  .layout { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 24px; }
+  .side, .main { display: contents; }
+  .viewer { order: -1; }
+  .main > .card:not(.viewer) { order: 99; }
+  .chip.msg, .chip.hide-sm { display: none; }
+  .topbar { padding: 10px 16px; gap: 10px; }
+  #view { height: min(48vh, 420px); min-height: 280px; }
+  .track { grid-template-columns: 58px 1fr 58px; gap: 8px; }
+  .legend .note { margin-left: 0; }
+}
+@media (max-width: 420px) { .brand span { display: none; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 16px; min-width: 0; }
+.card-h { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.card-h h2 { font-size: 15px; margin: 0; font-weight: 650; }
+.card-h .aside { margin-left: auto; font-size: 12px; color: var(--muted); }
+.step { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px;
+  font-weight: 700; background: var(--panel-2); border: 1px solid var(--line-strong); color: var(--muted); flex: none; }
+.step.done { background: var(--ok); border-color: var(--ok); color: #fff; }
+.step.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row + .row { margin-top: 10px; }
+.grow { flex: 1; min-width: 0; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 10px;
+  border: 1px solid var(--line-strong); background: var(--panel); padding: 8px 14px; cursor: pointer;
+  font-weight: 550; transition: background .15s, border-color .15s; white-space: nowrap; }
+.btn:hover:not(:disabled) { background: var(--panel-2); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.btn.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
+.btn.big { padding: 11px 18px; font-size: 15px; }
+.btn.icon { padding: 8px; }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn:disabled { opacity: .45; cursor: default; }
+select, input[type=text], input[type=number] { background: var(--panel-2); border: 1px solid var(--line-strong);
+  border-radius: 10px; padding: 8px 10px; min-width: 0; }
+input[type=number] { width: 84px; }
+
+/* segmented control */
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
+.seg button { border: 0; background: transparent; border-radius: 7px; padding: 6px 4px; cursor: pointer;
+  color: var(--muted); font-size: 13px; line-height: 1.25; }
+.seg button small { display: block; font-size: 11px; color: var(--faint); }
+.seg button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: var(--shadow); }
+.seg button.on small { color: var(--muted); }
+.field { display: grid; gap: 5px; }
+.field > span { font-size: 12px; color: var(--muted); }
+.fields { display: grid; gap: 12px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); }
+
+/* drop zone */
+.drop { display: flex; align-items: center; gap: 12px; border: 1.5px dashed var(--line-strong); border-radius: 12px;
+  padding: 14px; cursor: pointer; transition: border-color .15s, background .15s; }
+.drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop.disabled { opacity: .5; pointer-events: none; }
+.drop .ic { width: 40px; height: 40px; border-radius: 10px; background: var(--accent-soft); color: var(--accent);
+  display: grid; place-items: center; flex: none; }
+.drop b { display: block; font-weight: 600; }
+.drop span { font-size: 12px; color: var(--muted); }
+.file { display: flex; gap: 12px; align-items: center; margin-top: 12px; padding: 10px 12px; border-radius: 12px;
+  background: var(--panel-2); border: 1px solid var(--line); }
+.file .ic { color: var(--done); }
+.file .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.fact { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+.fact span { display: block; font-size: 11px; color: var(--muted); }
+.fact b { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.warnings { margin: 10px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft);
+  color: var(--text); font-size: 12px; }
+.warnings li { margin-left: 16px; }
+details.more summary { cursor: pointer; font-size: 12px; color: var(--muted); margin-top: 10px; }
+details.more pre { margin: 6px 0 0; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap;
+  background: var(--panel-2); border-radius: 8px; padding: 8px; }
+.slicing { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--accent); font-weight: 600; }
+.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--accent-soft);
+  border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* progress */
+.progress { display: grid; grid-template-columns: 96px 1fr; gap: 16px; align-items: center; }
+.ring { position: relative; width: 96px; height: 96px; }
+.ring svg { width: 96px; height: 96px; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 9; }
+.ring .bg { stroke: var(--panel-2); } .ring .fg { stroke: var(--done); stroke-linecap: round; transition: stroke-dashoffset .4s; }
+.ring .val { position: absolute; inset: 0; display: grid; place-items: center; font-size: 20px; font-weight: 700; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; font-size: 13px; }
+.kv span { color: var(--muted); } .kv b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.actions .btn.wide { grid-column: span 2; }
+
+/* temperature */
+.temp-now { display: flex; align-items: baseline; gap: 10px; }
+.temp-now .big { font-size: 34px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+  font-weight: 600; background: var(--panel-2); color: var(--muted); }
+.badge.heat { background: var(--done-soft); color: var(--done); }
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+#chart { display: block; width: 100%; height: 110px; margin: 8px 0 4px; }
+
+/* viewer */
+.viewer { position: relative; padding: 0; overflow: hidden; }
+#view { display: block; width: 100%; height: min(64vh, 640px); min-height: 340px; cursor: grab; touch-action: none; }
+#view.dragging { cursor: grabbing; }
+.hud { position: absolute; left: 14px; top: 14px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.hud .chip { background: color-mix(in srgb, var(--panel) 85%, transparent); backdrop-filter: blur(6px); }
+.tools { position: absolute; right: 12px; top: 12px; display: flex; gap: 6px; align-items: center; }
+.tools .seg { background: color-mix(in srgb, var(--panel) 85%, transparent); backdrop-filter: blur(6px); }
+.tools .seg button { padding: 5px 12px; }
+.tools .btn { background: color-mix(in srgb, var(--panel) 85%, transparent); backdrop-filter: blur(6px); }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--muted);
+  pointer-events: none; }
+.empty svg { width: 42px; height: 42px; stroke-width: 1.4; color: var(--faint); }
+.timeline { border-top: 1px solid var(--line); padding: 12px 16px 14px; display: grid; gap: 10px; }
+.track { display: grid; grid-template-columns: 74px 1fr 92px; gap: 12px; align-items: center; font-size: 12px; }
+.track > span:first-child { color: var(--muted); }
+.track > b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); align-items: center; }
+.legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.legend .note { margin-left: auto; font-size: 11px; color: var(--faint); }
+
+/* log */
+.log { height: 200px; overflow: auto; font: 12px/1.55 ui-monospace, Menlo, Consolas, monospace; background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.log div { white-space: pre-wrap; word-break: break-word; }
+.log time { color: var(--faint); margin-right: 8px; }
+.log .cmd { color: var(--accent); } .log .err { color: var(--bad); } .log .good { color: var(--ok); }
+.quick { display: flex; gap: 6px; flex-wrap: wrap; }
+.quick .btn { padding: 5px 10px; font-size: 12px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+.notice { display: flex; gap: 10px; align-items: flex-start; background: var(--accent-soft); border-radius: 12px;
+  padding: 12px; font-size: 13px; }
+.toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px); opacity: 0; z-index: 20;
+  display: flex; gap: 10px; align-items: center; max-width: min(560px, calc(100vw - 32px)); padding: 12px 16px;
+  border-radius: 12px; background: var(--text); color: var(--bg); box-shadow: 0 8px 24px rgba(0,0,0,.25);
+  transition: opacity .2s, transform .2s; pointer-events: none; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.toast.err { background: var(--bad); color: #fff; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>印表機控制台</h1>
-  <span id="status" class="pill disconnected">未連線</span>
-  <span id="message" class="muted"></span>
-  <span class="spacer"></span>
-  <button id="stop" class="stop" disabled title="立即停止:關閉加熱並停止移動">緊急停止</button>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 4h3v16H7zM14 4h3v16h-3z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><path d="M12 2 2 7v10l10 5 10-5V7z" /><path d="M12 8v5M12 16h.01"/></symbol>
+  <symbol id="i-temp" viewBox="0 0 24 24"><path d="M14 14.8V4a2 2 0 0 0-4 0v10.8a4 4 0 1 0 4 0z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-slice" viewBox="0 0 24 24"><path d="M3 7h18M3 12h18M3 17h18"/></symbol>
+</svg>
+
+<header class="topbar">
+  <div class="brand"><div class="logo"><svg class="i"><use href="#i-cube"/></svg></div><span>印表機控制台</span></div>
+  <div class="chips">
+    <span id="status" class="chip s-disconnected"><i class="dot"></i><span>未連線</span></span>
+    <span id="tempChip" class="chip hide-sm num"><svg class="i" style="width:15px;height:15px"><use href="#i-temp"/></svg><span>--</span></span>
+    <span id="progChip" class="chip hide-sm num hidden"></span>
+    <span id="message" class="chip msg hidden"></span>
+  </div>
+  <button id="stop" class="estop" disabled title="立即關閉加熱並停止所有移動">
+    <svg class="i"><use href="#i-stop"/></svg>緊急停止</button>
 </header>
-<main>
-  <div class="col">
-    <section class="card" id="remoteNote" hidden>
-      <div class="notice">從其他電腦連線:只能觀看、暫停與停止。開始列印與加熱需在印表機旁的電腦操作。</div>
-    </section>
+
+<div class="layout">
+  <aside class="side">
+    <div class="notice" id="remoteNote" hidden>
+      <svg class="i" style="color:var(--accent)"><use href="#i-eye"/></svg>
+      <div><b>觀看模式</b><br><span class="muted">從其他電腦連線時,只能觀看、暫停與停止。開始列印、加熱與手動指令需在印表機旁的電腦操作。</span></div>
+    </div>
+
     <section class="card control">
-      <h2>連線</h2>
+      <div class="card-h"><span class="step" id="step1">1</span><h2>連線印表機</h2><span class="aside" id="portInfo"></span></div>
       <div class="row">
-        <select id="ports" aria-label="序列埠"></select>
-        <button class="btn" id="refresh" title="重新整理清單">↻</button>
+        <select id="ports" class="grow" aria-label="連接埠"></select>
+        <button class="btn icon" id="refresh" title="重新整理清單" aria-label="重新整理清單"><svg class="i"><use href="#i-refresh"/></svg></button>
       </div>
       <div class="row">
-        <button class="btn primary" id="connect">連線</button>
+        <button class="btn primary grow" id="connect"><svg class="i"><use href="#i-plug"/></svg>連線</button>
         <button class="btn" id="disconnect">中斷</button>
-        <span id="firmware" class="muted small"></span>
       </div>
-    </section>
-
-    <section class="card">
-      <h2>溫度</h2>
-      <div class="row"><span class="big" id="temp">--</span><span class="muted" id="target"></span></div>
-      <canvas id="chart"></canvas>
-      <div class="row control">
-        <input type="number" id="preheat" value="200" min="0" max="280" aria-label="目標溫度">
-        <button class="btn" id="heat">加熱</button>
-        <button class="btn" id="cool">關閉加熱</button>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2>列印</h2>
-      <div class="row control">
-        <input type="file" id="file" accept=".gcode,.gco,.g,text/plain">
-      </div>
-      <div id="jobName" class="muted small"></div>
-      <pre id="summary" class="hidden"></pre>
-      <div class="bar"><div id="bar"></div></div>
-      <div class="stats">
-        <div><span class="muted small">進度</span><b id="percent">0%</b></div>
-        <div><span class="muted small">已用時間</span><b id="elapsed">--</b></div>
-        <div><span class="muted small">預估剩餘</span><b id="remain">--</b></div>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <button class="btn primary control" id="start">開始列印</button>
-        <button class="btn" id="pause">暫停</button>
-        <button class="btn control" id="resume">繼續</button>
-      </div>
-      <div id="error" class="error"></div>
     </section>
 
     <section class="card control">
-      <h2>手動指令</h2>
-      <div class="row">
-        <button class="btn quick">G28</button><button class="btn quick">M114</button>
-        <button class="btn quick">M105</button><button class="btn quick">M84</button>
-        <button class="btn quick">M999</button>
+      <div class="card-h"><span class="step" id="step2">2</span><h2>選擇模型或 G-code</h2></div>
+      <label class="drop" id="drop">
+        <input type="file" id="file" hidden accept=".gcode,.gco,.g,.stl,.3mf,.obj">
+        <div class="ic"><svg class="i"><use href="#i-upload"/></svg></div>
+        <div><b>拖放檔案到這裡,或點擊選擇</b><span id="dropHint">G-code</span></div>
+      </label>
+      <div id="sliceBox" class="hidden">
+        <div class="fields" style="margin-top:14px">
+          <div class="field"><span>品質</span><div class="seg" id="sl_quality"></div></div>
+          <div class="field"><span>強度</span><div class="seg" id="sl_strength"></div></div>
+          <div class="pair">
+            <div class="field"><span>材料</span><div class="seg" id="sl_material"></div></div>
+            <div class="field"><span>支撐</span><div class="seg" id="sl_support"></div></div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <label class="check"><input type="checkbox" id="sl_fit">縮放到可列印大小</label>
+          <span class="grow"></span>
+          <button class="btn" id="reslice" disabled><svg class="i"><use href="#i-slice"/></svg>重新切片</button>
+        </div>
       </div>
-      <div class="row">
-        <input type="text" id="cmd" placeholder="例如 G1 X10 F1200" autocomplete="off" spellcheck="false">
-        <button class="btn" id="send">送出</button>
+      <div class="slicing hidden" id="slicing"><div class="spinner"></div>切片中…</div>
+      <div class="file hidden" id="fileBox">
+        <svg class="i ic"><use href="#i-file"/></svg>
+        <div class="grow" style="min-width:0"><div class="name" id="jobName"></div><div class="muted" style="font-size:12px" id="jobSub"></div></div>
       </div>
+      <div class="facts hidden" id="facts">
+        <div class="fact"><span>線材</span><b id="fFil">--</b></div>
+        <div class="fact"><span>預估時間</span><b id="fTime">--</b></div>
+        <div class="fact"><span>層數</span><b id="fLayers">--</b></div>
+      </div>
+      <ul class="warnings hidden" id="warnings"></ul>
+      <details class="more hidden" id="moreBox"><summary>檔案檢查細節</summary><pre id="summary"></pre></details>
     </section>
-  </div>
 
-  <div class="col">
     <section class="card">
-      <div class="row" style="justify-content:space-between">
-        <div class="tabs"><button id="tab3d" class="on">3D</button><button id="tabLayer">單層</button></div>
-        <label class="row small muted"><input type="checkbox" id="follow" checked> 跟隨列印</label>
+      <div class="card-h"><span class="step" id="step3">3</span><h2>列印</h2><span class="aside" id="printState"></span></div>
+      <div class="progress">
+        <div class="ring"><svg viewBox="0 0 96 96"><circle class="bg" cx="48" cy="48" r="40"/>
+          <circle class="fg" id="ringFg" cx="48" cy="48" r="40" stroke-dasharray="251.3" stroke-dashoffset="251.3"/></svg>
+          <div class="val num" id="percent">0%</div></div>
+        <div class="kv">
+          <span>已用時間</span><b id="elapsed">--</b>
+          <span>預估剩餘</span><b id="remain">--</b>
+          <span>目前層</span><b id="curLayer">--</b>
+          <span>重送</span><b id="resends">0</b>
+        </div>
       </div>
+      <div class="actions">
+        <button class="btn primary big wide control" id="start"><svg class="i"><use href="#i-play"/></svg>開始列印</button>
+        <button class="btn" id="pause"><svg class="i"><use href="#i-pause"/></svg>暫停</button>
+        <button class="btn control" id="resume"><svg class="i"><use href="#i-play"/></svg>繼續</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><svg class="i muted"><use href="#i-temp"/></svg><h2>噴頭溫度</h2><span class="aside" id="tempBadge"></span></div>
+      <div class="temp-now"><span class="big" id="temp">--</span><span class="muted" id="target"></span></div>
+      <canvas id="chart" aria-label="溫度曲線"></canvas>
+      <div class="row control">
+        <button class="btn preset" data-t="200">PLA 200°</button>
+        <button class="btn preset" data-t="235">PETG 235°</button>
+        <input type="number" id="preheat" value="200" min="0" max="280" aria-label="自訂溫度">
+        <button class="btn" id="heat">加熱</button>
+        <button class="btn" id="cool">關閉</button>
+      </div>
+    </section>
+  </aside>
+
+  <main class="main">
+    <section class="card viewer">
       <canvas id="view" aria-label="列印路徑"></canvas>
-      <div class="row" style="margin-top:8px">
-        <span class="small muted" id="layerLabel" style="min-width:90px">第 - 層</span>
-        <input type="range" id="layer" min="0" max="0" value="0" aria-label="層">
+      <div class="empty" id="empty"><div><svg class="i"><use href="#i-cube"/></svg><p>選擇模型或 G-code 後在這裡顯示路徑<br><span class="faint" style="font-size:12px">拖曳旋轉 · 滾輪縮放</span></p></div></div>
+      <div class="hud">
+        <span class="chip num" id="hudLayer">第 - 層</span>
+        <span class="chip num hidden" id="hudPos"></span>
       </div>
-      <div class="row">
-        <span class="small muted" style="min-width:90px">模擬進度</span>
-        <input type="range" id="scrub" min="0" max="0" value="0" aria-label="模擬進度">
-        <button class="btn" id="play" title="播放模擬">▶</button>
+      <div class="tools">
+        <div class="seg" role="tablist"><button id="tab3d" class="on">3D</button><button id="tabLayer">單層</button></div>
+        <button class="btn icon" id="resetView" title="重設視角" aria-label="重設視角"><svg class="i"><use href="#i-target"/></svg></button>
       </div>
-      <div class="legend" style="margin-top:6px">
-        <span><i style="background:var(--done)"></i>已列印</span>
-        <span><i style="background:var(--todo)"></i>未列印</span>
-        <span><i style="background:var(--travel)"></i>空跑</span>
-        <span><i style="background:var(--accent);height:8px;width:8px;border-radius:50%"></i>噴頭</span>
+      <div class="timeline">
+        <div class="track"><span>層</span><input type="range" id="layer" min="0" max="0" value="0" aria-label="層">
+          <b id="layerLabel">--</b></div>
+        <div class="track"><span>模擬進度</span>
+          <div class="row" style="flex-wrap:nowrap"><button class="btn icon ghost" id="play" title="播放模擬" aria-label="播放模擬"><svg class="i"><use href="#i-play"/></svg></button>
+          <input type="range" id="scrub" min="0" max="0" value="0" aria-label="模擬進度"></div>
+          <b id="scrubLabel">--</b></div>
+        <div class="legend">
+          <span><i style="background:var(--done)"></i>已列印</span>
+          <span><i style="background:var(--todo)"></i>未列印</span>
+          <span><i style="background:var(--travel)"></i>空跑</span>
+          <label class="check" style="font-size:12px"><input type="checkbox" id="follow" checked>跟隨列印</label>
+          <span class="note">顯示的是已完成的指令,不是實物:失步、塞料、翹邊都看不到</span>
+        </div>
       </div>
-      <p class="small muted" style="margin:8px 0 0">畫面顯示的是已送出並完成的指令,不是實物。失步、塞料、翹邊都看不到。</p>
     </section>
+
     <section class="card">
-      <h2>紀錄</h2>
-      <div id="log"></div>
+      <div class="card-h"><svg class="i muted"><use href="#i-term"/></svg><h2>紀錄與指令</h2></div>
+      <div class="log" id="log"></div>
+      <div class="control">
+        <div class="row">
+          <input type="text" id="cmd" class="grow" placeholder="輸入 G-code,例如 G1 X10 F1200" autocomplete="off" spellcheck="false" aria-label="手動指令">
+          <button class="btn" id="send">送出</button>
+        </div>
+        <div class="row quick">
+          <button class="btn q" title="歸零">G28</button><button class="btn q" title="目前座標">M114</button>
+          <button class="btn q" title="溫度">M105</button><button class="btn q" title="釋放馬達">M84</button>
+          <button class="btn q" title="解除停機">M999</button>
+        </div>
+      </div>
     </section>
-  </div>
-</main>
+  </main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -181,11 +386,18 @@ try {
   token = sessionStorage.getItem("token") || q || "";
 } catch (e) { token = new URLSearchParams(location.search).get("token") || ""; }
 
-const STATUS = { disconnected: "未連線", connecting: "連線中", idle: "待機", printing: "列印中",
+const STATUS = { disconnected: "未連線", connecting: "連線中", idle: "待機", printing: "列印中", paused: "已暫停",
   halted: "已停機", "connection lost": "連線中斷", "printer restarted, connect again": "板子重啟,請重新連線" };
 let state = {}, path = { moves: [], size: [40, 40, 40] }, layers = [], loadedJob = null;
-let view = "3d", rot = { a: -0.7, b: 0.6 }, zoom = 1, scrubLine = null, playing = null;
+let sliceInfo = null, model = null, choice = {};
+let view = "3d", rot = { a: -0.75, b: 0.62 }, zoom = 1, pan = [0, 0], scrubLine = null, playing = null;
+let lastError = "";
 
+// ----- helpers -----
+function toast(text, err) {
+  const t = $("toast"); t.textContent = text; t.className = "toast show" + (err ? " err" : "");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.className = "toast" + (err ? " err" : ""), err ? 6000 : 2500);
+}
 async function api(url, body, raw) {
   const opt = { method: body === undefined ? "GET" : "POST", headers: { "X-Token": token } };
   if (body !== undefined) opt.body = raw ? body : JSON.stringify(body);
@@ -194,21 +406,31 @@ async function api(url, body, raw) {
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
 }
-function act(url, body) {
-  $("error").textContent = "";
-  return api(url, body || {}).catch(e => { $("error").textContent = e.message; });
+const act = (url, body) => api(url, body || {}).catch(e => toast(e.message, true));
+function fmtTime(s) {
+  if (s == null || !isFinite(s)) return "--";
+  s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
 }
+function fmtEstimate(t) {
+  if (!t) return "--";
+  return t.replace(/(\d+)d/, "$1天").replace(/(\d+)h/, "$1時").replace(/(\d+)m/, "$1分").replace(/(\d+)s/, "$1秒").replace(/\s/g, "");
+}
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
+// ----- data -----
 async function loadPorts() {
   try {
-    const ports = await api("/api/ports");
-    $("ports").innerHTML = "";
+    const ports = await api("/api/ports"), sel = $("ports"), keep = sel.value;
+    sel.innerHTML = "";
     for (const p of ports) {
       const o = document.createElement("option");
-      o.value = p.device; o.textContent = p.device + " — " + p.description;
-      $("ports").append(o);
+      o.value = p.device; o.textContent = p.device === "sim" ? "模擬印表機(sim)" : `${p.device} · ${p.description}`;
+      sel.append(o);
     }
-  } catch (e) { $("error").textContent = e.message; }
+    if (!ports.length) sel.innerHTML = "<option value=''>找不到連接埠</option>";
+    if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+  } catch (e) { toast(e.message, true); }
 }
 async function loadPath() {
   try {
@@ -217,63 +439,128 @@ async function loadPath() {
     for (const m of path.moves) if (m[7]) zs.add(m[6]);
     layers = [...zs].sort((a, b) => a - b);
     $("layer").max = Math.max(0, layers.length - 1);
+    $("layer").value = layers.length - 1;
     const lines = path.moves.length ? path.moves[path.moves.length - 1][0] + 1 : 0;
     $("scrub").max = lines; $("scrub").value = 0; scrubLine = null;
-    draw();
-  } catch (e) { $("error").textContent = e.message; }
+    $("fLayers").textContent = layers.length || "--";
+    resetView(false); draw();
+  } catch (e) { toast(e.message, true); }
+}
+async function loadSliceOptions() {
+  try {
+    sliceInfo = await api("/api/slice-options");
+    $("dropHint").textContent = sliceInfo.available ? "STL、3MF、OBJ 會自動切片;G-code 直接載入" : "G-code(未安裝 PrusaSlicer,無法切片)";
+    if (!sliceInfo.available) { $("file").accept = ".gcode,.gco,.g"; return; }
+    for (const [k, c] of Object.entries(sliceInfo.choices)) {
+      choice[k] = c.default;
+      const seg = $("sl_" + k); seg.innerHTML = "";
+      for (const [v, label] of c.options) {
+        const b = document.createElement("button"), cut = label.search(/[((]/);
+        const m = [label, cut < 0 ? label : label.slice(0, cut), cut < 0 ? "" : label.slice(cut + 1).replace(/[))]$/, "")];
+        b.type = "button"; b.dataset.v = v; b.className = v === c.default ? "on" : "";
+        b.innerHTML = "<span></span><small></small>";
+        b.firstChild.textContent = m[1]; b.lastChild.textContent = m[2] || "";
+        b.onclick = () => { choice[k] = v; [...seg.children].forEach(x => x.classList.toggle("on", x === b)); };
+        seg.append(b);
+      }
+    }
+    render(state);
+  } catch (e) { toast(e.message, true); }
 }
 
-function fmtTime(s) {
-  if (s == null || !isFinite(s)) return "--";
-  s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
-  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${m}:${String(s % 60).padStart(2, "0")}`;
-}
-
+// ----- rendering state -----
 function render(s) {
+  if (!s || s.connected === undefined) return;
   const prevJob = state.job && state.job.name + state.job.commands;
   state = s;
-  const st = s.printing && s.paused ? "paused" : s.status;
-  const pill = $("status");
-  pill.textContent = s.printing && s.paused ? "已暫停" : (STATUS[s.status] || s.status);
-  pill.className = "pill " + (st.split(" ")[0]);
-  $("message").textContent = s.message || "";
+  const key = s.printing && s.paused ? "paused" : s.status;
+  const cls = { "connection lost": "lost", "printer restarted, connect again": "lost" }[key] || key;
+  $("status").className = "chip s-" + cls;
+  $("status").lastChild.textContent = STATUS[key] || key;
+  $("message").textContent = s.message || ""; $("message").classList.toggle("hidden", !s.message);
   $("stop").disabled = !s.connected;
-  $("firmware").textContent = s.connected ? s.port : "";
-  $("temp").textContent = s.temp == null ? "--" : s.temp.toFixed(1) + " °C";
-  $("target").textContent = s.target ? "目標 " + s.target.toFixed(0) + " °C" : "加熱關閉";
+  const t = s.temp == null ? "--" : s.temp.toFixed(1) + "°C";
+  $("tempChip").lastChild.textContent = t + (s.target ? " → " + s.target.toFixed(0) + "°" : "");
+  $("progChip").textContent = (s.percent || 0).toFixed(1) + "%";
+  $("progChip").classList.toggle("hidden", !s.printing);
+
   const ctl = s.can_control;
   document.querySelectorAll(".control").forEach(e => e.classList.toggle("hidden", !ctl));
   $("remoteNote").hidden = ctl;
+  $("sliceBox").classList.toggle("hidden", !ctl || !(sliceInfo && sliceInfo.available));
+  $("portInfo").textContent = s.connected ? s.port : "";
   $("connect").disabled = s.connected || s.status === "connecting";
   $("disconnect").disabled = !s.connected || s.printing;
-  $("start").disabled = !s.connected || s.printing || !s.job;
+  $("start").disabled = !s.connected || s.printing || !s.job || s.slicing;
   $("pause").disabled = !s.printing || s.paused;
   $("resume").disabled = !s.printing || !s.paused;
-  for (const id of ["heat", "cool", "send", "file"]) $(id).disabled = !s.connected && id !== "file" || s.printing;
-  document.querySelectorAll(".quick").forEach(b => b.disabled = !s.connected || s.printing);
-  $("percent").textContent = (s.percent || 0).toFixed(1) + "%";
-  $("bar").style.width = (s.percent || 0) + "%";
-  const el = s.printing && s.started ? Date.now() / 1000 - s.started : null;
+  for (const id of ["heat", "cool", "send", "cmd"]) $(id).disabled = !s.connected || s.printing;
+  document.querySelectorAll(".q, .preset").forEach(b => b.disabled = !s.connected || s.printing);
+  $("drop").classList.toggle("disabled", !!(s.printing || s.slicing));
+  $("reslice").disabled = !model || s.printing || s.slicing;
+  $("slicing").classList.toggle("hidden", !s.slicing);
+
+  $("step1").className = "step " + (s.connected ? "done" : "active");
+  $("step2").className = "step " + (s.job ? "done" : s.connected ? "active" : "");
+  $("step3").className = "step " + (s.printing ? "active" : s.job && s.connected ? "active" : "");
+  $("printState").textContent = s.printing ? (s.paused ? "已暫停" : "列印中") : s.job ? "就緒" : "";
+
+  // temperature
+  $("temp").textContent = s.temp == null ? "--" : s.temp.toFixed(1) + " °C";
+  $("target").textContent = s.target ? "目標 " + s.target.toFixed(0) + " °C" : "加熱關閉";
+  const near = s.target && s.temp != null && Math.abs(s.temp - s.target) < 2;
+  $("tempBadge").innerHTML = s.target ? `<span class="badge ${near ? "ok" : "heat"}">${near ? "已達溫" : "加熱中"}</span>` : "";
+
+  // progress
+  const p = s.percent || 0;
+  $("percent").textContent = (p >= 99.95 ? 100 : p.toFixed(p < 10 ? 1 : 0)) + "%";
+  $("ringFg").style.strokeDashoffset = 251.3 * (1 - p / 100);
+  const el = s.started && (s.printing || p > 0) ? (s.printing ? Date.now() / 1000 - s.started : null) : null;
   $("elapsed").textContent = fmtTime(el);
-  $("remain").textContent = el && s.percent > 1 ? fmtTime(el * (100 - s.percent) / s.percent) : "--";
-  if (s.error) $("error").textContent = s.error;
+  $("remain").textContent = el && p > 1 ? fmtTime(el * (100 - p) / p) : "--";
+  $("resends").textContent = s.resends || 0;
+
+  // job
+  $("fileBox").classList.toggle("hidden", !s.job);
+  $("facts").classList.toggle("hidden", !s.job);
+  $("moreBox").classList.toggle("hidden", !s.job);
   if (s.job) {
     $("jobName").textContent = s.job.name;
+    $("jobSub").textContent = `${s.job.commands.toLocaleString()} 行指令 · 最高 ${s.job.max_temp} °C`;
+    $("fFil").textContent = s.job.filament >= 1000 ? (s.job.filament / 1000).toFixed(2) + " m" : s.job.filament + " mm";
+    $("fTime").textContent = fmtEstimate(s.job.estimate);
     $("summary").textContent = s.job.summary;
-    $("summary").classList.remove("hidden");
+    const w = s.job.warnings || [];
+    $("warnings").classList.toggle("hidden", !w.length);
+    $("warnings").innerHTML = ""; for (const x of w) { const li = document.createElement("li"); li.textContent = x; $("warnings").append(li); }
   }
   const jobKey = s.job && s.job.name + s.job.commands;
   if (jobKey !== prevJob || (s.job && !loadedJob)) { loadedJob = jobKey; loadPath(); }
-  const logEl = $("log"), atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 20;
-  logEl.textContent = (s.log || []).map(([t, m]) => new Date(t * 1000).toLocaleTimeString() + "  " + m).join("\n");
+
+  if (s.error && s.error !== lastError) toast(s.error, true);
+  lastError = s.error;
+
+  // log
+  const logEl = $("log"), atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 24;
+  const frag = document.createDocumentFragment();
+  for (const [ts, m] of s.log || []) {
+    const d = document.createElement("div"), tm = document.createElement("time");
+    tm.textContent = new Date(ts * 1000).toLocaleTimeString([], { hour12: false });
+    d.append(tm, m);
+    if (m.startsWith(">")) d.className = "cmd";
+    else if (/^(!!|error|stop|STOP|slicing failed|print failed|print stopped)/.test(m)) d.className = "err";
+    else if (/^(print finished|connected|sliced)/.test(m)) d.className = "good";
+    frag.append(d);
+  }
+  logEl.replaceChildren(frag);
   if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+
   if (s.printing) { scrubLine = null; $("scrub").value = s.line; }
   drawChart(); draw();
 }
 
 // ----- path view -----
-function shownLine() { return scrubLine != null ? scrubLine : (state.line || 0); }
-function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+const shownLine = () => scrubLine != null ? scrubLine : (state.line || 0);
 function fit(canvas) {
   const r = canvas.getBoundingClientRect(), d = devicePixelRatio || 1;
   if (canvas.width !== Math.round(r.width * d) || canvas.height !== Math.round(r.height * d)) {
@@ -282,148 +569,216 @@ function fit(canvas) {
   const ctx = canvas.getContext("2d"); ctx.setTransform(d, 0, 0, d, 0, 0);
   return [ctx, r.width, r.height];
 }
+function resetView(redraw = true) { rot = { a: -0.75, b: 0.62 }; zoom = 1; pan = [0, 0]; if (redraw) draw(); }
+function mix(a, b, t) {   // blend two #rrggbb colours
+  const p = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return "rgb(" + x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(",") + ")";
+}
 function draw() {
   const [ctx, w, h] = fit($("view"));
   ctx.clearRect(0, 0, w, h);
   const [sx, sy, sz] = path.size || [40, 40, 40];
   const line = shownLine(), moves = path.moves;
+  $("empty").classList.toggle("hidden", moves.length > 0);
   let cur = null;
   for (const m of moves) { if (m[0] < line) cur = m; else break; }
-  if ($("follow").checked && cur && layers.length && scrubLine == null) {
+  if ($("follow").checked && cur && layers.length) {
     const i = layers.findIndex(z => z >= cur[6] - 1e-6);
     if (i >= 0) $("layer").value = i;
   }
   const li = +$("layer").value, lz = layers[li];
-  $("layerLabel").textContent = layers.length ? `第 ${li + 1}/${layers.length} 層 · Z ${lz}` : "第 - 層";
-  let proj, scale;
+  $("layerLabel").textContent = layers.length ? `${li + 1} / ${layers.length}` : "--";
+  $("hudLayer").textContent = layers.length ? `第 ${li + 1} / ${layers.length} 層 · Z ${lz.toFixed(2)}` : "尚未載入路徑";
+  const curLayer = cur ? layers.findIndex(z => z >= cur[6] - 1e-6) : -1;
+  $("curLayer").textContent = curLayer >= 0 ? `${curLayer + 1} / ${layers.length}` : "--";
+  $("hudPos").classList.toggle("hidden", !cur);
+  if (cur) $("hudPos").textContent = `X ${cur[4].toFixed(1)}  Y ${cur[5].toFixed(1)}  Z ${cur[6].toFixed(2)}`;
+  const total = +$("scrub").max;
+  $("scrubLabel").textContent = total ? `${Math.round(line / total * 100)}%` : "--";
+
+  let proj;
+  const grid = css("--grid"), lineCol = css("--line-strong");
   if (view === "layer") {
-    scale = Math.min(w, h) * 0.9 / Math.max(sx, sy) * zoom;
-    const ox = (w - sx * scale) / 2, oy = (h + sy * scale) / 2;
+    const scale = Math.min(w, h) * 0.82 / Math.max(sx, sy) * zoom;
+    const ox = (w - sx * scale) / 2 + pan[0], oy = (h + sy * scale) / 2 + pan[1];
     proj = (x, y) => [ox + x * scale, oy - y * scale];
-    ctx.strokeStyle = css("--line"); ctx.lineWidth = 1;
-    ctx.strokeRect(ox, oy - sy * scale, sx * scale, sy * scale);
+    ctx.lineWidth = 1;
+    for (let g = 0; g <= Math.max(sx, sy); g += 5) {
+      ctx.strokeStyle = g % 10 ? grid : lineCol;
+      if (g <= sx) { ctx.beginPath(); ctx.moveTo(...proj(g, 0)); ctx.lineTo(...proj(g, sy)); ctx.stroke(); }
+      if (g <= sy) { ctx.beginPath(); ctx.moveTo(...proj(0, g)); ctx.lineTo(...proj(sx, g)); ctx.stroke(); }
+    }
   } else {
     const ca = Math.cos(rot.a), sa = Math.sin(rot.a), cb = Math.cos(rot.b), sb = Math.sin(rot.b);
-    scale = Math.min(w, h) * 0.55 / Math.max(sx, sy, sz) * zoom;
-    const cx = sx / 2, cy = sy / 2, cz = sz / 3;
+    const scale = Math.min(w, h) * 0.6 / Math.max(sx, sy, sz * 0.8) * zoom;
+    const cx = sx / 2, cy = sy / 2, cz = sz / 4;
     proj = (x, y, z) => {
       const X = (x - cx) * ca - (y - cy) * sa, Y = (x - cx) * sa + (y - cy) * ca;
-      return [w / 2 + X * scale, h / 2 + (Y * sb - (z - cz) * cb) * scale];
+      return [w / 2 + X * scale + pan[0], h / 2 + (Y * sb - (z - cz) * cb) * scale + pan[1]];
     };
-    ctx.strokeStyle = css("--line"); ctx.lineWidth = 1; ctx.beginPath();
-    for (const [a, b] of [[[0,0],[sx,0]],[[sx,0],[sx,sy]],[[sx,sy],[0,sy]],[[0,sy],[0,0]]]) {
-      const p = proj(a[0], a[1], 0), q = proj(b[0], b[1], 0); ctx.moveTo(...p); ctx.lineTo(...q);
+    ctx.lineWidth = 1;
+    for (let g = 0; g <= Math.max(sx, sy); g += 5) {
+      ctx.strokeStyle = g % 10 ? grid : lineCol;
+      if (g <= sx) { ctx.beginPath(); ctx.moveTo(...proj(g, 0, 0)); ctx.lineTo(...proj(g, sy, 0)); ctx.stroke(); }
+      if (g <= sy) { ctx.beginPath(); ctx.moveTo(...proj(0, g, 0)); ctx.lineTo(...proj(sx, g, 0)); ctx.stroke(); }
     }
-    ctx.stroke();
+    // build volume outline
+    ctx.strokeStyle = lineCol; ctx.setLineDash([4, 5]); ctx.beginPath();
+    for (const [x, y] of [[0, 0], [sx, 0], [sx, sy], [0, sy]]) { ctx.moveTo(...proj(x, y, 0)); ctx.lineTo(...proj(x, y, sz)); }
+    [[0, 0], [sx, 0], [sx, sy], [0, sy], [0, 0]].forEach(([x, y], i) => i ? ctx.lineTo(...proj(x, y, sz)) : ctx.moveTo(...proj(x, y, sz)));
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = css("--faint"); ctx.font = "11px system-ui";
+    ctx.fillText("X", ...proj(sx + 2.5, 0, 0)); ctx.fillText("Y", ...proj(0, sy + 2.5, 0));
   }
-  const groups = { done: [], todo: [], travel: [] };
+
+  const done = css("--done"), todo = css("--todo"), bg = css("--panel");
+  const travel = css("--travel");
+  const shades = 6, buckets = [...Array(shades)].map(() => []), todoList = [], travelList = [], currentLayer = [];
   for (const m of moves) {
     if (view === "layer") { if (Math.abs(m[6] - lz) > 1e-6) continue; }
     else if (lz != null && m[6] > lz + 1e-6) continue;
-    const g = !m[7] ? "travel" : (m[0] < line ? "done" : "todo");
-    if (g === "travel" && (view !== "layer")) continue;
-    groups[g].push(m);
+    if (!m[7]) { if (view === "layer") travelList.push(m); continue; }
+    if (m[0] >= line) { todoList.push(m); continue; }
+    if (view === "3d" && Math.abs(m[6] - lz) < 1e-6) { currentLayer.push(m); continue; }
+    // older layers are drawn a little darker to give depth
+    const li2 = layers.indexOf(m[6]);
+    buckets[Math.min(shades - 1, Math.floor(li2 / Math.max(1, layers.length) * shades))].push(m);
   }
-  const strokes = [["todo", "--todo", 1.5], ["travel", "--travel", 0.7], ["done", "--done", 2]];
-  for (const [g, color, width] of strokes) {
-    ctx.strokeStyle = css(color); ctx.lineWidth = width; ctx.setLineDash(g === "travel" ? [3, 3] : []);
-    ctx.beginPath();
-    for (const m of groups[g]) { ctx.moveTo(...proj(m[1], m[2], m[3])); ctx.lineTo(...proj(m[4], m[5], m[6])); }
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-  if (cur) {
-    const p = proj(cur[4], cur[5], cur[6]);
-    ctx.fillStyle = css("--accent"); ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, 7); ctx.fill();
-  }
-  if (!moves.length) {
-    ctx.fillStyle = css("--muted"); ctx.textAlign = "center";
-    ctx.fillText("選擇 G-code 檔案後顯示路徑", w / 2, h / 2);
+  const stroke = (list, color, width, dash) => {
+    if (!list.length) return;
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.beginPath();
+    for (const m of list) { ctx.moveTo(...proj(m[1], m[2], m[3])); ctx.lineTo(...proj(m[4], m[5], m[6])); }
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  const thin = view === "layer" ? 2.2 : 1.6;
+  stroke(travelList, travel, 0.8, [3, 4]);
+  stroke(todoList, todo, view === "layer" ? 1.6 : 1);
+  buckets.forEach((list, i) => stroke(list, mix(bg.startsWith("#") ? bg : "#ffffff", done.startsWith("#") ? done : "#f97316", 0.45 + 0.55 * (i + 1) / shades), thin));
+  stroke(currentLayer, done, 2.2);
+  if (view === "layer") stroke(moves.filter(m => m[7] && m[0] < line && Math.abs(m[6] - lz) < 1e-6), done, 2.6);
+  if (cur && (view === "layer" ? Math.abs(cur[6] - lz) < 1e-6 : cur[6] <= lz + 1e-6)) {
+    const [px, py] = proj(cur[4], cur[5], cur[6]);
+    ctx.fillStyle = css("--accent");
+    ctx.globalAlpha = 0.25; ctx.beginPath(); ctx.arc(px, py, 11, 0, 7); ctx.fill();
+    ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.fill();
+    ctx.strokeStyle = bg; ctx.lineWidth = 2; ctx.stroke();
   }
 }
 function drawChart() {
   const [ctx, w, h] = fit($("chart"));
   ctx.clearRect(0, 0, w, h);
   const t = state.temps || [];
-  if (t.length < 2) return;
+  ctx.font = "11px system-ui"; ctx.fillStyle = css("--faint");
+  if (t.length < 2) { ctx.fillText("連線後顯示溫度曲線", 0, h / 2); return; }
   const t0 = t[0][0], t1 = t[t.length - 1][0];
   let hi = 50; for (const p of t) hi = Math.max(hi, p[1] || 0, p[2] || 0);
   hi = Math.ceil(hi / 50) * 50;
-  const X = v => (v - t0) / Math.max(1, t1 - t0) * (w - 34) + 30, Y = v => h - 14 - v / hi * (h - 22);
-  ctx.fillStyle = css("--muted"); ctx.font = "11px system-ui";
-  ctx.fillText(hi + "°", 0, Y(hi) + 4); ctx.fillText("0°", 0, Y(0));
-  for (const [i, color, dash] of [[2, "--muted", [4, 4]], [1, "--done", []]]) {
-    ctx.strokeStyle = css(color); ctx.setLineDash(dash); ctx.lineWidth = 2; ctx.beginPath();
-    t.forEach((p, k) => { const v = p[i] || 0; k ? ctx.lineTo(X(p[0]), Y(v)) : ctx.moveTo(X(p[0]), Y(v)); });
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
+  const X = v => 30 + (v - t0) / Math.max(1, t1 - t0) * (w - 32), Y = v => h - 12 - Math.max(0, v) / hi * (h - 20);
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
+  for (const v of [0, hi / 2, hi]) { ctx.beginPath(); ctx.moveTo(30, Y(v)); ctx.lineTo(w, Y(v)); ctx.stroke(); ctx.fillText(v + "°", 0, Y(v) + 4); }
+  // target
+  ctx.strokeStyle = css("--muted"); ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5; ctx.beginPath();
+  t.forEach((p, k) => k ? ctx.lineTo(X(p[0]), Y(p[2] || 0)) : ctx.moveTo(X(p[0]), Y(p[2] || 0))); ctx.stroke(); ctx.setLineDash([]);
+  // temperature with fill
+  const done = css("--done"), grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, done + "55"); grad.addColorStop(1, done + "00");
+  ctx.beginPath(); t.forEach((p, k) => k ? ctx.lineTo(X(p[0]), Y(p[1] || 0)) : ctx.moveTo(X(p[0]), Y(p[1] || 0)));
+  ctx.strokeStyle = done; ctx.lineWidth = 2; ctx.stroke();
+  ctx.lineTo(X(t1), Y(0)); ctx.lineTo(X(t0), Y(0)); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
 }
 
 // ----- input -----
-$("tab3d").onclick = () => { view = "3d"; $("tab3d").classList.add("on"); $("tabLayer").classList.remove("on"); draw(); };
-$("tabLayer").onclick = () => { view = "layer"; $("tabLayer").classList.add("on"); $("tab3d").classList.remove("on"); draw(); };
+function setView(v) { view = v; $("tab3d").classList.toggle("on", v === "3d"); $("tabLayer").classList.toggle("on", v === "layer"); pan = [0, 0]; zoom = 1; draw(); }
+$("tab3d").onclick = () => setView("3d");
+$("tabLayer").onclick = () => setView("layer");
+$("resetView").onclick = () => resetView();
 $("layer").oninput = () => { $("follow").checked = false; draw(); };
 $("follow").onchange = draw;
 $("scrub").oninput = () => { if (!state.printing) { scrubLine = +$("scrub").value; draw(); } };
 $("play").onclick = () => {
-  if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }
-  if (state.printing) return;
+  const icon = n => $("play").innerHTML = `<svg class="i"><use href="#i-${n}"/></svg>`;
+  if (playing) { clearInterval(playing); playing = null; icon("play"); return; }
+  if (state.printing || !path.moves.length) return;
   const max = +$("scrub").max; if (+$("scrub").value >= max) $("scrub").value = 0;
-  $("play").textContent = "❚❚"; $("follow").checked = true;
+  icon("pause"); $("follow").checked = true;
   playing = setInterval(() => {
-    const v = Math.min(max, +$("scrub").value + Math.max(1, Math.round(max / 400)));
-    $("scrub").value = v; scrubLine = v;
-    const cur = path.moves.filter(m => m[0] < v).pop();
-    if (cur) { const i = layers.findIndex(z => z >= cur[6] - 1e-6); if (i >= 0) $("layer").value = i; }
-    draw();
+    const v = Math.min(max, +$("scrub").value + Math.max(1, Math.round(max / 500)));
+    $("scrub").value = v; scrubLine = v; draw();
     if (v >= max) $("play").onclick();
-  }, 40);
+  }, 33);
 };
 let drag = null;
-$("view").addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY]; $("view").setPointerCapture(e.pointerId); });
+$("view").addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, e.button === 2 || e.shiftKey]; $("view").setPointerCapture(e.pointerId); $("view").classList.add("dragging"); });
 $("view").addEventListener("pointermove", e => {
-  if (!drag || view !== "3d") return;
-  rot.a += (e.clientX - drag[0]) * 0.01; rot.b = Math.max(0.05, Math.min(1.5, rot.b + (e.clientY - drag[1]) * 0.01));
-  drag = [e.clientX, e.clientY]; draw();
+  if (!drag) return;
+  const dx = e.clientX - drag[0], dy = e.clientY - drag[1];
+  if (view === "layer" || drag[2]) { pan[0] += dx; pan[1] += dy; }
+  else { rot.a += dx * 0.01; rot.b = Math.max(0.05, Math.min(1.55, rot.b + dy * 0.01)); }
+  drag[0] = e.clientX; drag[1] = e.clientY; draw();
 });
-$("view").addEventListener("pointerup", () => { drag = null; });
-$("view").addEventListener("wheel", e => { e.preventDefault(); zoom = Math.max(0.3, Math.min(8, zoom * (e.deltaY < 0 ? 1.15 : 0.87))); draw(); }, { passive: false });
+const endDrag = () => { drag = null; $("view").classList.remove("dragging"); };
+$("view").addEventListener("pointerup", endDrag); $("view").addEventListener("pointercancel", endDrag);
+$("view").addEventListener("contextmenu", e => e.preventDefault());
+$("view").addEventListener("wheel", e => { e.preventDefault(); zoom = Math.max(0.3, Math.min(10, zoom * (e.deltaY < 0 ? 1.15 : 0.87))); draw(); }, { passive: false });
+$("view").addEventListener("dblclick", () => resetView());
 
 $("refresh").onclick = loadPorts;
 $("connect").onclick = () => act("/api/connect", { port: $("ports").value });
 $("disconnect").onclick = () => act("/api/disconnect");
 $("start").onclick = () => {
-  if (state.job && state.job.warnings.length && !confirm("檔案有警告:\n" + state.job.warnings.join("\n") + "\n\n仍要開始?")) return;
+  const w = state.job && state.job.warnings || [];
+  if (w.length && !confirm("檔案有警告:\n" + w.join("\n") + "\n\n仍要開始?")) return;
   act("/api/start");
 };
 $("pause").onclick = () => act("/api/pause");
 $("resume").onclick = () => act("/api/resume");
-$("stop").onclick = () => act("/api/abort");
-$("heat").onclick = () => act("/api/send", { command: "M104 S" + Math.round(+$("preheat").value) });
-$("cool").onclick = () => act("/api/send", { command: "M104 S0" });
-document.querySelectorAll(".quick").forEach(b => b.onclick = () => act("/api/send", { command: b.textContent }));
+$("stop").onclick = () => { act("/api/abort"); toast("已送出緊急停止", true); };
+const heat = t => act("/api/send", { command: "M104 S" + Math.round(t) });
+$("heat").onclick = () => heat(+$("preheat").value);
+$("cool").onclick = () => heat(0);
+document.querySelectorAll(".preset").forEach(b => b.onclick = () => { $("preheat").value = b.dataset.t; heat(+b.dataset.t); });
+document.querySelectorAll(".q").forEach(b => b.onclick = () => act("/api/send", { command: b.textContent }));
 const sendCmd = () => { const c = $("cmd").value.trim(); if (c) act("/api/send", { command: c }).then(() => $("cmd").value = ""); };
 $("send").onclick = sendCmd;
 $("cmd").onkeydown = e => { if (e.key === "Enter") sendCmd(); };
-$("file").onchange = async () => {
-  const f = $("file").files[0]; if (!f) return;
-  $("error").textContent = ""; $("jobName").textContent = "檢查中…";
-  try {
-    await api("/api/upload?name=" + encodeURIComponent(f.name), await f.text(), true);
-  } catch (e) { $("error").textContent = e.message; $("jobName").textContent = ""; }
-  $("file").value = "";
-};
+
+async function slice() {
+  if (!model) return;
+  const q = new URLSearchParams({ name: model.name, fit: $("sl_fit").checked ? "1" : "0", ...choice });
+  try { await api("/api/slice?" + q, model.data, true); } catch (e) { toast(e.message, true); }
+}
+$("reslice").onclick = slice;
+async function takeFile(f) {
+  if (!f) return;
+  const ext = f.name.toLowerCase().slice(f.name.lastIndexOf("."));
+  if (sliceInfo && sliceInfo.types.includes(ext)) {
+    if (!sliceInfo.available) return toast("沒有安裝 PrusaSlicer,只能使用 G-code", true);
+    model = { name: f.name, data: await f.arrayBuffer() };
+    return slice();
+  }
+  model = null;
+  try { await api("/api/upload?name=" + encodeURIComponent(f.name), await f.text(), true); toast("已載入 " + f.name); }
+  catch (e) { toast(e.message, true); }
+}
+$("file").onchange = () => { takeFile($("file").files[0]); $("file").value = ""; };
+for (const ev of ["dragenter", "dragover"]) $("drop").addEventListener(ev, e => { e.preventDefault(); $("drop").classList.add("over"); });
+for (const ev of ["dragleave", "drop"]) $("drop").addEventListener(ev, e => { e.preventDefault(); $("drop").classList.remove("over"); });
+$("drop").addEventListener("drop", e => takeFile(e.dataTransfer.files[0]));
+
 addEventListener("resize", () => { draw(); drawChart(); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { draw(); drawChart(); });
 
 function listen() {
   const es = new EventSource("/api/events?token=" + encodeURIComponent(token));
   es.onmessage = e => render(JSON.parse(e.data));
-  es.onerror = () => { es.close(); $("status").textContent = "與伺服器斷線"; $("status").className = "pill disconnected"; setTimeout(listen, 2000); };
+  es.onerror = () => {
+    es.close(); $("status").className = "chip s-lost"; $("status").lastChild.textContent = "與伺服器斷線";
+    setTimeout(listen, 2000);
+  };
 }
-if (!token) document.body.innerHTML = "<p style='padding:24px'>缺少存取代碼:請用伺服器啟動時顯示的網址開啟。</p>";
-else { loadPorts(); listen(); }
+if (!token) document.body.innerHTML = "<p style='padding:24px;font:15px system-ui'>缺少存取代碼:請使用伺服器啟動時顯示的網址開啟。</p>";
+else { loadPorts(); loadSliceOptions(); listen(); draw(); drawChart(); }
 </script>
 </body>
 </html>
